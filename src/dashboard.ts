@@ -223,12 +223,13 @@ export function renderDashboardHtml(): string {
       text-align: left;
     }
     .tools-popover {
-      display: none; position: absolute; left: 0; bottom: calc(100% + 10px);
+      display: none; position: absolute; left: 0; top: calc(100% + 10px);
       width: min(370px, 88vw); max-height: 360px; overflow-y: auto;
       background: #0c0c10; border: 1px solid var(--border-gold);
       border-radius: 18px; padding: 10px; z-index: 40;
       box-shadow: 0 22px 60px rgba(0, 0, 0, 0.92), 0 0 28px rgba(250, 204, 21, 0.12);
     }
+    .capsule-dock.docked .tools-popover { top: auto; bottom: calc(100% + 10px); }
     .tools-popover.open { display: block; }
     .tools-pop-head {
       display: flex; align-items: center; justify-content: space-between;
