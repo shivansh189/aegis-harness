@@ -1,0 +1,8 @@
+#!/bin/sh
+# AegisHarness Enterprise Pre-Commit Secret Gate
+# Blocks any commit containing API keys, private keys, or hardcoded credentials.
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --config .gitleaks.toml --redact || exit 1
+else
+  node scripts/audit-secrets.ts || exit 1
+fi

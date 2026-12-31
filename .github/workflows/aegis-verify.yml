@@ -1,0 +1,25 @@
+name: AegisHarness Cryptographic Attestation Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  verify-aegis-attestation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22+
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify Ed25519 Attestation Bundle Offline
+        run: |
+          if [ ! -f "aegis-attestation.json" ]; then
+            echo "No aegis-attestation.json found — skipping Aegis AI PR verification."
+            exit 0
+          fi
+          node src/cli.ts verify-attestation aegis-attestation.json

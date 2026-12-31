@@ -1,0 +1,32 @@
+# AegisHarness Enterprise Gitleaks Configuration
+# Run locally or in CI: gitleaks detect --source . --config .gitleaks.toml --verbose
+title = "AegisHarness Zero-Trust Secret Scanning Policy"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aegis-hardcoded-admin-key"
+description = "Hardcoded AegisHarness master admin key"
+regex = '''["'`]aegis_admin_[a-zA-Z0-9_]{8,}["'`]'''
+severity = "high"
+
+[[rules]]
+id = "aegis-hardcoded-live-api-key"
+description = "Hardcoded AegisHarness tenant live API key"
+regex = '''["'`]aegis_live_[a-zA-Z0-9_]{8,}["'`]'''
+severity = "high"
+
+[[rules]]
+id = "hardcoded-static-bearer-token"
+description = "Hardcoded static Authorization Bearer token"
+regex = '''["'`]Bearer\s+[a-zA-Z0-9_\-.]{16,}["'`]'''
+severity = "high"
+
+[allowlist]
+description = "Strict allowlist for unit tests and scanner definitions only"
+paths = [
+  '''^tests/''',
+  '''^scripts/audit-secrets\.ts$''',
+  '''^\.gitleaks\.toml$''',
+]

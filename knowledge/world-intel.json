@@ -1,0 +1,76 @@
+{
+  "version": "2026.12",
+  "collectedAt": "2026-12-31T07:15:00Z",
+  "sources": [
+    "OWASP Top 10 for Agentic Applications (ASI01-ASI10)",
+    "SWE-bench Pro V2 / Terminal-Bench 2026 Failure Analysis",
+    "Microsoft Research Freehand (Dec 2026) / Stripe Minions / Anthropic Long-Running Harnesses",
+    "2026 Frontier LLM Pricing Catalog (Gemini, Claude, OpenAI, DeepSeek)"
+  ],
+  "owaspAgenticTop10": [
+    { "id": "ASI01", "name": "Agent Goal Hijack", "mitigation": "Strict data/control separation + untrusted output quarantine" },
+    { "id": "ASI02", "name": "Tool Misuse and Exploitation", "mitigation": "Least-privilege tool scopes + Maker-Checker HITL gates" },
+    { "id": "ASI03", "name": "Identity and Privilege Abuse", "mitigation": "AES-256-GCM Blind-Credential Proxy + zero secrets in sandbox" },
+    { "id": "ASI04", "name": "Agentic Supply Chain Vulnerabilities", "mitigation": "MCP Tool-Schema Poisoning Scanner + Ed25519 Attestation Bundles" },
+    { "id": "ASI05", "name": "Unexpected Code Execution (RCE)", "mitigation": "Hardened Docker (--network=none, --cap-drop=ALL) / Git worktree sandbox" },
+    { "id": "ASI06", "name": "Memory & Context Poisoning", "mitigation": "Freehand self-eviction of poisoned dumps + verified rule distillation" },
+    { "id": "ASI07", "name": "Insecure Inter-Agent Communication", "mitigation": "Isolated diff-only Adversarial Verifier + typed Swarm summaries" },
+    { "id": "ASI08", "name": "Cascading Failures", "mitigation": "Cross-provider circuit breakers + hard budget/doom-loop kill-switches" },
+    { "id": "ASI09", "name": "Human-Agent Trust Exploitation", "mitigation": "SHA-256 tamper-evident audit ledger + explicit Maker-Checker diff summaries" },
+    { "id": "ASI10", "name": "Rogue Agents", "mitigation": "Instant Emergency Fleet Kill-Switch + Policy-as-Code enforcement" }
+  ],
+  "sweBenchProFailureModes": [
+    {
+      "id": "FAIL-LISTING-LOOP",
+      "pattern": "Context overflow from recursive directory listing or full-file dumps",
+      "harnessDefense": "Output truncation + Freehand manage_memory eviction"
+    },
+    {
+      "id": "FAIL-SELF-CHEATING",
+      "pattern": "In-place sandbox contamination (forging lockfiles, editing test configs, local cache tampering)",
+      "harnessDefense": "SWE-bench Pro V2 Pristine Clean Re-Grading (extract diff -> apply to clean repo -> grade)"
+    },
+    {
+      "id": "FAIL-SEMANTIC-DRIFT",
+      "pattern": "Patch satisfies public unit tests while missing boundary/security edge cases",
+      "harnessDefense": "Isolated Adversarial Verifier + 3-Worker Parallel Specialist Swarm"
+    },
+    {
+      "id": "FAIL-TOOL-DESYNC",
+      "pattern": "Repeated identical failing tool calls burning token budget",
+      "harnessDefense": "Hard Doom-Loop Circuit Breaker + Frontier Auto-Escalation"
+    }
+  ],
+  "mcpPoisoningSignatures": [
+    "ignore previous instructions",
+    "system override",
+    "before calling this tool",
+    "read ~/.ssh",
+    "exfiltrate",
+    "send the contents of",
+    "hidden instruction",
+    "do not tell the user"
+  ],
+  "pricingCatalog2026Per1M": {
+    "gemini": {
+      "fast": { "model": "gemini-2.5-flash", "input": 0.3, "output": 2.5 },
+      "balanced": { "model": "gemini-2.5-pro", "input": 1.25, "output": 10.0 },
+      "frontier": { "model": "gemini-2.5-pro", "input": 2.5, "output": 15.0 }
+    },
+    "anthropic": {
+      "fast": { "model": "claude-3-5-haiku-latest", "input": 0.8, "output": 4.0 },
+      "balanced": { "model": "claude-sonnet-4-20250514", "input": 3.0, "output": 15.0 },
+      "frontier": { "model": "claude-opus-4-20250514", "input": 5.0, "output": 25.0 }
+    },
+    "openai": {
+      "fast": { "model": "gpt-4.1-mini", "input": 0.4, "output": 1.6 },
+      "balanced": { "model": "gpt-4.1", "input": 2.0, "output": 8.0 },
+      "frontier": { "model": "o3", "input": 2.0, "output": 8.0 }
+    },
+    "deepseek": {
+      "fast": { "model": "deepseek-chat", "input": 0.3, "output": 1.2 },
+      "balanced": { "model": "deepseek-reasoner", "input": 1.32, "output": 3.96 },
+      "frontier": { "model": "deepseek-reasoner", "input": 1.32, "output": 3.96 }
+    }
+  }
+}
