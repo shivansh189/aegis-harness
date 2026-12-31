@@ -73,10 +73,10 @@ class TestPythonAegisSdk(unittest.TestCase):
     def test_full_v5_python_sdk_workflow(self) -> None:
         admin = AegisClient(self.base_url)
         health = admin.health()
-        self.assertEqual(health["version"], "9.0.0")
+        self.assertEqual(health["version"], "10.0.0")
         tools = admin.get_tools_health()
-        self.assertEqual(tools["version"], "9.0.0")
-        self.assertEqual(len(tools["tools"]), 9)
+        self.assertEqual(tools["version"], "10.0.0")
+        self.assertEqual(len(tools["tools"]), 11)
 
         # 1. Provision B2B Tenant + Store Secret in AES-256-GCM Write-Only Vault
         created = admin.create_tenant("py-enterprise", "Python AI Labs", plan="enterprise")
@@ -121,6 +121,13 @@ class TestPythonAegisSdk(unittest.TestCase):
         self.assertIn("Ed25519", pr["prPayload"]["body"])
 
         bundle = client.get_attestation(run_id)
+        self.assertEqual(len(bundle["payload"]["merkleRoot"]), 64)
+        mp = client.get_merkle_proof(run_id, 0)
+        self.assertTrue(client.verify_merkle_proof(mp["proof"])["valid"])
+        dag = client.get_causal_dag(run_id)["dag"]
+        self.assertTrue(dag["raceFree"])
+        fl = client.fault_localize("sample-repo", "calculateInvoice")["report"]
+        self.assertEqual(fl["topSuspects"][0]["file"], "src/billing.js")
         self.assertTrue(client.verify_attestation(bundle)["valid"])
         tampered = copy.deepcopy(bundle)
         tampered["payload"]["costUsd"] = 0.00001

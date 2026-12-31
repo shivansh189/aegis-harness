@@ -323,4 +323,6 @@ export interface RunResult {
   events: LedgerEvent[];
   checkpoints: Array<{ seq: number; label: string; gitCommit: string; costUsd: number }>;
   auditChainValid: boolean;
+  merkleRoot?: string;
+  causalRaceFree?: boolean;
 }

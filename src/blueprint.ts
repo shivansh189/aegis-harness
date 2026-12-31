@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { SafeCodeACI } from "./aci/code-editor.ts";
 import { buildPageRankRepoMap } from "./aci/repo-map.ts";
+import { localizeRepositoryFaults } from "./analysis/fault-localizer.ts";
 import { ApprovalManager } from "./approvals.ts";
 import { loadRepoConfig } from "./config.ts";
 import type { ControlPlaneEventBus } from "./events.ts";
@@ -10,9 +11,11 @@ import { McpClientGateway } from "./mcp/client.ts";
 import { EpisodicReflexionStore } from "./memory/episodic-reflexion.ts";
 import { FreehandMemory } from "./memory.ts";
 import { ResourceMeter } from "./meter.ts";
+import { buildCausalDagFromRun } from "./orchestration/causal-dag.ts";
 import { createProvider, type LLMProvider } from "./providers/index.ts";
 import { detectConfiguredFailoverOrder, FailoverLLMProvider } from "./providers/failover.ts";
 import { detectAvailableProvider, ModelRouter } from "./router.ts";
+import { buildMerkleTreeFromLedger } from "./security/merkle-proof.ts";
 import { BlindCredentialProxy } from "./security/proxy.ts";
 import { evaluateDiffPolicy } from "./security/policy-engine.ts";
 import { assertValidCommitHash, IsolatedWorkspaceSandbox } from "./security/sandbox.ts";
@@ -339,6 +342,14 @@ export async function executeBlueprintRun(
     const repoMap = isAegis
       ? buildPageRankRepoMap({ repoPath: sandbox.worktreePath, taskHint: config.task, tokenBudget: 700 })
       : null;
+    const faultReport = isAegis
+      ? localizeRepositoryFaults({
+          repoPath: sandbox.worktreePath,
+          taskHint: config.task,
+          capturedTestOutput: `${baselineTests.stdout}\n${baselineTests.stderr}`,
+          maxSuspects: 4,
+        })
+      : null;
     const episodicHits = isAegis
       ? episodicStore.retrieveRelevant(`${config.task}\n${baselineTests.stdout}\n${baselineTests.stderr}`, 2)
       : [];
@@ -346,13 +357,15 @@ export async function executeBlueprintRun(
     emit({
       kind: "blueprint_node",
       phase: "preflight",
-      summary: `Deterministic preflight complete: baseline tests ${baselineTests.exitCode === 0 ? "PASSED" : "FAILED"} (${priorRules.length} repo rules, ${episodicHits.length} episodic reflections, ${repoMap?.totalSymbols ?? 0} indexed symbols)`,
+      summary: `Deterministic preflight complete: baseline tests ${baselineTests.exitCode === 0 ? "PASSED" : "FAILED"} (${priorRules.length} repo rules, ${episodicHits.length} episodic reflections, ${repoMap?.totalSymbols ?? 0} indexed symbols, top suspect: ${faultReport?.topSuspects[0]?.file ?? "none"})`,
       data: {
         testCommand,
         baselineExitCode: baselineTests.exitCode,
         priorRulesCount: priorRules.length,
         episodicReflectionsCount: episodicHits.length,
         repoMapFiles: repoMap?.totalFilesIndexed ?? 0,
+        sbflTopSuspect: faultReport?.topSuspects[0] ?? null,
+        tarjanCycles: faultReport?.cycles.length ?? 0,
       },
       meter: meter.snapshot(),
     });
@@ -368,6 +381,8 @@ export async function executeBlueprintRun(
         ? `\n\nCross-repo Reflexion lessons from analogous past fixes:\n${episodicHits.map((h) => `- [${h.episode.repoId}] ${h.episode.verbalReflection}`).join("\n")}`
         : "";
     const repoMapSection = repoMap && repoMap.totalFilesIndexed > 0 ? `\n\n${repoMap.renderedMap}` : "";
+    const sbflSection =
+      faultReport && faultReport.topSuspects.length > 0 ? `\n\n${faultReport.renderedContext}` : "";
 
     memory.append({
       role: "user",
@@ -377,6 +392,7 @@ export async function executeBlueprintRun(
         `DETERMINISTIC PREFLIGHT TEST OUTPUT (exit=${baselineTests.exitCode}):`,
         baselineTests.stdout || baselineTests.stderr || "(no output)",
         repoMapSection,
+        sbflSection,
         rulesSection,
         reflexionSection,
         isAegis ? `\n${meter.formatLiveBanner()}` : "",
@@ -1018,6 +1034,10 @@ export async function executeBlueprintRun(
       });
     }
 
+    const ledgerEvents = ledger.getEvents();
+    const merkleTree = buildMerkleTreeFromLedger(ledgerEvents);
+    const causalDag = buildCausalDagFromRun(ledgerEvents, subagents);
+
     const result: RunResult = {
       runId,
       parentRunId: config.parentRunId,
@@ -1041,9 +1061,11 @@ export async function executeBlueprintRun(
       pendingApprovalId,
       distilledRules,
       meter: meter.snapshot(),
-      events: ledger.getEvents(),
+      events: ledgerEvents,
       checkpoints,
       auditChainValid: ledger.verifyIntegrity(),
+      merkleRoot: merkleTree.merkleRoot,
+      causalRaceFree: causalDag.raceFree,
     };
 
     return { result, sandbox, ledger, policy };

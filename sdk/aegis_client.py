@@ -235,6 +235,21 @@ class AegisClient:
     def verify_attestation(self, bundle: Dict[str, Any]) -> Dict[str, Any]:
         return self._request_json("POST", "/v1/attestations/verify", bundle)
 
+    def fault_localize(self, repo_path: str = "sample-repo", task_hint: str = "") -> Dict[str, Any]:
+        return self._request_json("POST", "/v1/analysis/fault-localize", {"repoPath": repo_path, "taskHint": task_hint})
+
+    def run_mutation_test(self, repo_path: str = "sample-repo", max_mutants: int = 8) -> Dict[str, Any]:
+        return self._request_json("POST", "/v1/verification/mutation-test", {"repoPath": repo_path, "maxMutants": max_mutants})
+
+    def get_merkle_proof(self, run_id: str, index: int = 0) -> Dict[str, Any]:
+        return self._request_json("GET", f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/merkle-proof?index={index}")
+
+    def verify_merkle_proof(self, proof: Dict[str, Any]) -> Dict[str, Any]:
+        return self._request_json("POST", "/v1/merkle/verify", proof)
+
+    def get_causal_dag(self, run_id: str) -> Dict[str, Any]:
+        return self._request_json("GET", f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/causal-dag")
+
     def get_optimizer_stats(self) -> Dict[str, Any]:
         return self._request_json("GET", "/v1/optimizer/stats")
 

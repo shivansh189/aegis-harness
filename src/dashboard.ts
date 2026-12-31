@@ -696,8 +696,11 @@ export function renderDashboardHtml(): string {
               <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px;">
                 <button id="signVerifyBtn" class="subtle-btn" type="button">Sign &amp; Verify</button>
                 <button id="tamperTestBtn" class="subtle-btn danger" type="button">1-Byte Tamper</button>
+                <button id="merkleProofBtn" class="subtle-btn" type="button">Merkle O(log N)</button>
+                <button id="causalDagBtn" class="subtle-btn" type="button">Causal DAG</button>
                 <button id="shareLinkBtn" class="subtle-btn" type="button">Auditor URL</button>
                 <button class="subtle-btn" type="button" onclick="scanTargetRepo('sample-repos/auth-gateway')">Scan Auth Repo</button>
+                <button id="sbflBtn" class="subtle-btn" type="button">SBFL Fault Map</button>
               </div>
               <div id="attestOutput" style="font-size:12px;color:var(--muted);margin-bottom:8px;">Run an eval first to generate cryptographic attestations.</div>
               <div id="scanOutput" style="font-size:12px;color:var(--muted);"></div>
@@ -1172,6 +1175,8 @@ export function renderDashboardHtml(): string {
       code_aci: 'Read src/router.ts',
       red_team: 'Run red-team security gauntlet',
       autonomous_fix: 'Fix billing bug in sample-repo',
+      fault_localizer: 'Localize faults in sample-repo using Ochiai SBFL',
+      mutation_gate: 'Run mutation test on sample-repo',
     };
     const toolsPopover = document.getElementById('toolsPopover');
     function closeToolsPopover() { toolsPopover.classList.remove('open'); }
@@ -1450,6 +1455,22 @@ export function renderDashboardHtml(): string {
       if (!currentActiveRunId) { toast('Run 3-Repo Eval first', 'error'); return; }
       const data = await apiJson('/v1/runs/' + encodeURIComponent(currentActiveRunId) + '/share-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresInSec: 900 }) });
       document.getElementById('attestOutput').innerHTML = '<a class="pill gold" href="' + data.signedPath + '" target="_blank">Open 15-Min Auditor Link ↗</a>';
+    });
+    document.getElementById('merkleProofBtn').addEventListener('click', async () => {
+      if (!currentActiveRunId) { toast('Run 3-Repo Eval first', 'error'); return; }
+      const data = await apiJson('/v1/runs/' + encodeURIComponent(currentActiveRunId) + '/merkle-proof?index=0');
+      const ver = await apiJson('/v1/merkle/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data.proof) });
+      document.getElementById('attestOutput').innerHTML = '<span class="pill green">MERKLE O(log N) ' + (ver.valid ? 'VERIFIED' : 'INVALID') + '</span> depth=' + data.treeDepth + ' · root <span class="mono">' + escapeHtml(data.merkleRoot.slice(0, 14)) + '...</span>';
+    });
+    document.getElementById('causalDagBtn').addEventListener('click', async () => {
+      if (!currentActiveRunId) { toast('Run 3-Repo Eval first', 'error'); return; }
+      const { dag } = await apiJson('/v1/runs/' + encodeURIComponent(currentActiveRunId) + '/causal-dag');
+      document.getElementById('attestOutput').innerHTML = '<span class="pill ' + (dag.raceFree ? 'green' : 'red') + '">' + (dag.raceFree ? 'RACE-FREE VECTOR CLOCK DAG' : dag.racesDetected.length + ' RACE(S)') + '</span> ' + dag.totalEvents + ' causal events · ' + dag.actors.length + ' actors';
+    });
+    document.getElementById('sbflBtn').addEventListener('click', async () => {
+      const { report } = await apiJson('/v1/analysis/fault-localize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoPath: 'sample-repo', taskHint: 'calculateInvoice billing discount' }) });
+      const top = report.topSuspects[0];
+      document.getElementById('scanOutput').innerHTML = top ? '<span class="pill gold">OCHIAI ' + top.ochiai.toFixed(2) + '</span> <strong>' + escapeHtml(top.file) + '</strong> · Tarjan cycles: ' + report.cycles.length : 'No suspects';
     });
     async function scanTargetRepo(relPath) {
       const { report } = await apiJson('/v1/repos/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoPath: relPath }) });

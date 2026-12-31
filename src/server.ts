@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPageRankRepoMap } from "./aci/repo-map.ts";
 import { AegisLmKnowledgeEngine } from "./aegislm-engine.ts";
+import { localizeRepositoryFaults } from "./analysis/fault-localizer.ts";
 import { ApprovalManager } from "./approvals.ts";
 import { AegisChatHarness } from "./chat-harness.ts";
 import {
@@ -42,6 +43,7 @@ import { RuleMemoryStore } from "./ledger.ts";
 import { EpisodicReflexionStore } from "./memory/episodic-reflexion.ts";
 import { exportOpenTelemetryTrace, renderPrometheusMetrics } from "./observability.ts";
 import { executeBestOfNTournament } from "./orchestration/best-of-n.ts";
+import { buildCausalDagFromRun } from "./orchestration/causal-dag.ts";
 import { BanditRoutingOptimizer } from "./optimizer.ts";
 import { BackupArchiveManager, FeatureFlagStore, paginateArray } from "./platform.ts";
 import { detectConfiguredFailoverOrder } from "./providers/failover.ts";
@@ -51,6 +53,12 @@ import { detectAvailableProvider } from "./router.ts";
 import { scanRepository } from "./scanner.ts";
 import { AttestationAuthority, type SignedAttestationBundle } from "./security/attestation.ts";
 import { DockerContainerBackend } from "./security/backends.ts";
+import {
+  buildMerkleTreeFromLedger,
+  generateMerkleInclusionProof,
+  verifyMerkleInclusionProof,
+  type MerkleInclusionProof,
+} from "./security/merkle-proof.ts";
 import { evaluateDiffPolicy } from "./security/policy-engine.ts";
 import { BlindCredentialProxy } from "./security/proxy.ts";
 import { runRedTeamGauntlet } from "./security/redteam.ts";
@@ -59,6 +67,8 @@ import { checkWafRequest } from "./security/ssrf.ts";
 import { EncryptedSecretVault } from "./security/vault.ts";
 import { PersistentRunStore } from "./store.ts";
 import { TenantManager } from "./tenants.ts";
+import { minimizePatchWithDdmin, type PatchChangeAtom } from "./verification/delta-debugger.ts";
+import { runDiffMutationTest } from "./verification/mutation-tester.ts";
 import type {
   JobPriority,
   ProviderKind,
@@ -544,6 +554,65 @@ export async function startControlPlaneServer(
         return;
       }
 
+      // v10 Classic CS Research Endpoints: Ochiai/Tarjan SBFL, Diff Mutation Gate, Zeller ddmin, Merkle Verify
+      if (method === "POST" && url.pathname === "/v1/analysis/fault-localize") {
+        const body = await readJsonBody(req);
+        const target =
+          typeof body.repoPath === "string" && body.repoPath.trim()
+            ? validateSafeScanPath(body.repoPath.trim())
+            : options.defaultRepoPath;
+        const report = localizeRepositoryFaults({
+          repoPath: target,
+          taskHint: typeof body.taskHint === "string" ? body.taskHint : undefined,
+          testCommand: typeof body.testCommand === "string" ? body.testCommand : "node --test",
+          maxSuspects: typeof body.maxSuspects === "number" ? body.maxSuspects : 6,
+        });
+        sendJson(res, 200, { report });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/v1/verification/mutation-test") {
+        const body = await readJsonBody(req);
+        const target =
+          typeof body.repoPath === "string" && body.repoPath.trim()
+            ? validateSafeScanPath(body.repoPath.trim())
+            : options.defaultRepoPath;
+        const report = runDiffMutationTest({
+          repoPath: target,
+          diffText: typeof body.diffText === "string" ? body.diffText : undefined,
+          targetFiles: Array.isArray(body.targetFiles) ? body.targetFiles.map(String) : undefined,
+          testCommand: typeof body.testCommand === "string" ? body.testCommand : "node --test",
+          maxMutants: typeof body.maxMutants === "number" ? body.maxMutants : 8,
+        });
+        sendJson(res, 200, { report });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/v1/verification/delta-minimize") {
+        const body = await readJsonBody(req);
+        const target =
+          typeof body.repoPath === "string" && body.repoPath.trim()
+            ? validateSafeScanPath(body.repoPath.trim())
+            : options.defaultRepoPath;
+        const changes = Array.isArray(body.changes) ? (body.changes as PatchChangeAtom[]) : [];
+        if (changes.length === 0) {
+          throw new HttpError(400, "Provide a non-empty `changes` array of PatchChangeAtom objects");
+        }
+        const result = await minimizePatchWithDdmin({
+          repoPath: target,
+          changes,
+          testCommand: typeof body.testCommand === "string" ? body.testCommand : "node --test",
+        });
+        sendJson(res, 200, { result });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/v1/merkle/verify") {
+        const body = (await readJsonBody(req)) as unknown as MerkleInclusionProof;
+        sendJson(res, 200, verifyMerkleInclusionProof(body));
+        return;
+      }
+
       if (method === "GET" && url.pathname === "/v1/memory/episodes") {
         const q = url.searchParams.get("q");
         if (q && q.trim()) {
@@ -755,7 +824,7 @@ export async function startControlPlaneServer(
           return JSON.stringify({
             status: "ok",
             product: "AegisHarness",
-            version: "9.0.0",
+            version: "10.0.0",
             provider: activeProvider,
             failoverChain: detectConfiguredFailoverOrder(activeProvider),
             uptimeSec: Math.round((Date.now() - startedAt) / 1000),
@@ -784,10 +853,10 @@ export async function startControlPlaneServer(
         return;
       }
 
-      // v9 Live Resilient Harness Tool Registry & Circuit Breaker Telemetry
+      // v9/v10 Live Resilient Harness Tool Registry & Circuit Breaker Telemetry
       if (method === "GET" && url.pathname === "/v1/harness/tools") {
         respondJson(200, {
-          version: "9.0.0",
+          version: "10.0.0",
           tools: chatHarness.getToolsHealth(),
         });
         return;
@@ -1728,6 +1797,38 @@ export async function startControlPlaneServer(
         enforceTenantOwnership(req, run.tenantId);
         const bundle = attestation.signRun(run);
         sendJson(res, 200, bundle);
+        return;
+      }
+
+      const merkleMatch = /^\/v1\/runs\/([^/]+)\/merkle-proof$/.exec(url.pathname);
+      if (method === "GET" && merkleMatch) {
+        const id = safeDecodeParam(merkleMatch[1]);
+        const run = activeHandles.get(id)?.result ?? runStore.get(id);
+        if (!run) throw new HttpError(404, "Run not found");
+        enforceTenantOwnership(req, run.tenantId);
+        const tree = buildMerkleTreeFromLedger(run.events);
+        const rawIndex = Number(url.searchParams.get("index") ?? "0");
+        const leafIndex =
+          Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < tree.leafCount ? rawIndex : 0;
+        const proof = generateMerkleInclusionProof(tree, leafIndex);
+        sendJson(res, 200, {
+          runId: run.runId,
+          merkleRoot: tree.merkleRoot,
+          treeDepth: tree.depth,
+          event: run.events[leafIndex] ?? null,
+          proof,
+        });
+        return;
+      }
+
+      const causalMatch = /^\/v1\/runs\/([^/]+)\/causal-dag$/.exec(url.pathname);
+      if (method === "GET" && causalMatch) {
+        const id = safeDecodeParam(causalMatch[1]);
+        const run = activeHandles.get(id)?.result ?? runStore.get(id);
+        if (!run) throw new HttpError(404, "Run not found");
+        enforceTenantOwnership(req, run.tenantId);
+        const dag = buildCausalDagFromRun(run.events, run.subagents);
+        sendJson(res, 200, { runId: run.runId, dag });
         return;
       }
 

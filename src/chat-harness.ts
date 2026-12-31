@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { SafeCodeACI } from "./aci/code-editor.ts";
 import { buildPageRankRepoMap } from "./aci/repo-map.ts";
 import type { AegisLmKnowledgeEngine } from "./aegislm-engine.ts";
+import { localizeRepositoryFaults } from "./analysis/fault-localizer.ts";
 import { DEFAULT_ENTERPRISE_POLICY, executeBlueprintRun } from "./blueprint.ts";
 import { executeBestOfNTournament } from "./orchestration/best-of-n.ts";
 import { scanRepository } from "./scanner.ts";
@@ -13,6 +14,7 @@ import {
   sanitizeExternalToolOutput,
   type ToolTelemetryEntry,
 } from "./tools/tool-registry.ts";
+import { runDiffMutationTest } from "./verification/mutation-tester.ts";
 
 export interface HarnessToolStep {
   tool:
@@ -27,6 +29,8 @@ export interface HarnessToolStep {
     | "red_team"
     | "best_of_n"
     | "autonomous_fix"
+    | "fault_localizer"
+    | "mutation_gate"
     | "sandbox_eval"
     | "harness_knowledge";
   label: string;
@@ -419,6 +423,8 @@ export class AegisChatHarness {
     this.registry.register({ id: "code_aci", name: "SWE-agent Code ACI", category: "codebase", description: "Line-numbered workspace reader, code search, PageRank RepoMap, and Repo Scanner", timeoutMs: 5000 });
     this.registry.register({ id: "red_team", name: "OWASP Red-Team & SSRF", category: "security", description: "Live 8-vector OWASP agent security gauntlet & SSRF firewall", timeoutMs: 15000 });
     this.registry.register({ id: "autonomous_fix", name: "Autonomous Agent Runner", category: "autonomous", description: "Full Blueprint Engine & Parallel Best-of-N Tournament execution", timeoutMs: 45000 });
+    this.registry.register({ id: "fault_localizer", name: "SBFL Fault Localizer (Ochiai/Tarjan)", category: "codebase", description: "Ochiai & Tarantula Spectrum-Based Fault Localization + Tarjan SCC cycle detector", timeoutMs: 15000 });
+    this.registry.register({ id: "mutation_gate", name: "Diff Mutation Testing Gate (1978)", category: "security", description: "DeMillo-Lipton-Sayward mutation testing verifying test suite strength against real operator mutants", timeoutMs: 25000 });
   }
 
   getToolsHealth(): ToolTelemetryEntry[] {
@@ -795,6 +801,70 @@ export class AegisChatHarness {
         contextBlocks.push(
           `Live Autonomous Harness Execution (${r.runId}):\n- Status: ${r.status} | Tests: ${r.testsPassed ? "PASS" : "FAIL"} | Adversarial Verifier: ${r.verifierPassed ? "APPROVED" : "FAIL"} | Swarm: ${r.subagents.length} workers | Attacks Blocked: ${r.blockedAttacks} | Cost: $${r.meter.costUsd.toFixed(5)} (${r.meter.savingsPct}% cheaper than frontier)\n- Verified Diff:\n\`\`\`diff\n${(r.finalDiff || "").slice(0, 1400)}\n\`\`\``,
         );
+      }
+    } else if (/\b(localize|sbfl|ochiai|tarantula|tarjan)\b/i.test(lower)) {
+      const repoPath = lower.includes("auth")
+        ? resolve(this.projectRoot, "sample-repos", "auth-gateway")
+        : lower.includes("rate") || lower.includes("limiter")
+          ? resolve(this.projectRoot, "sample-repos", "rate-limiter")
+          : this.defaultRepoPath;
+      const flRes = await this.registry.invoke("fault_localizer", async () =>
+        localizeRepositoryFaults({ repoPath, taskHint: q, maxSuspects: 5 }),
+      );
+      if (flRes.ok && flRes.value) {
+        const rep = flRes.value;
+        const top = rep.topSuspects[0];
+        toolSteps.push({
+          tool: "fault_localizer",
+          label: `SBFL Ochiai · ${top ? top.ochiai.toFixed(2) : "0.00"}`,
+          detail: `${top?.file ?? "repo"} · ${rep.cycles.length} Tarjan cycle(s)`,
+          durationMs: flRes.durationMs,
+        });
+        const rows = rep.topSuspects
+          .map(
+            (s, idx) =>
+              `${idx + 1}. \`${s.file}${s.symbol ? `::${s.symbol}` : ""}\` — **Ochiai ${s.ochiai.toFixed(2)}** / Tarantula ${s.tarantula.toFixed(2)} (${s.reasons.join("; ")})`,
+          )
+          .join("\n");
+        const block = [
+          `### Spectrum-Based Fault Localization (Ochiai + Tarantula + Tarjan SCC)`,
+          `- **Analyzed:** ${rep.totalFilesAnalyzed} files, ${rep.totalEdges} import edges | **Failing tests:** ${rep.failingTests} | **Passing tests:** ${rep.passingTests} | **Tarjan SCC Cycles:** ${rep.cycles.length}`,
+          "",
+          rows,
+        ].join("\n");
+        contextBlocks.push(block);
+        deterministicAnswer = block;
+      }
+    } else if (/\b(mutation\s*test|mutation\s*score|mutation\s*gate|kill\s*mutants?)\b/i.test(lower)) {
+      const repoPath = lower.includes("auth")
+        ? resolve(this.projectRoot, "sample-repos", "auth-gateway")
+        : lower.includes("rate") || lower.includes("limiter")
+          ? resolve(this.projectRoot, "sample-repos", "rate-limiter")
+          : this.defaultRepoPath;
+      const mutRes = await this.registry.invoke("mutation_gate", async () =>
+        runDiffMutationTest({ repoPath, maxMutants: 6 }),
+      );
+      if (mutRes.ok && mutRes.value) {
+        const m = mutRes.value;
+        toolSteps.push({
+          tool: "mutation_gate",
+          label: `Mutation Gate · ${m.baselinePassed ? `${m.mutationScorePct}% (${m.grade})` : "BASELINE FAIL"}`,
+          detail: m.baselinePassed ? `${m.killedCount}/${m.totalMutants} mutants killed` : "Fix failing baseline tests first",
+          durationMs: mutRes.durationMs,
+        });
+        const block = m.baselinePassed
+          ? [
+              `### Diff-Scoped Mutation Testing Gate (DeMillo-Lipton-Sayward 1978 / Google ICSE 2018)`,
+              `- **Mutation Score:** **${m.mutationScorePct}%** (**${m.grade}**) — ${m.killedCount} killed, ${m.survivedCount} survived, ${m.timeoutCount} timed out (${m.durationMs}ms)`,
+              "",
+              ...m.mutants.map(
+                (x) =>
+                  `- **${x.id} [${x.status.toUpperCase()}]** \`${x.file}:${x.line}\` (${x.operator}): \`${x.original}\` -> \`${x.mutated}\``,
+              ),
+            ].join("\n")
+          : `### Diff-Scoped Mutation Testing Gate\n- **Baseline Status:** Existing tests failed on \`${repoPath}\` before mutation injection (fix failing tests first so mutants can be scored cleanly — run \`Fix billing bug in sample-repo\` to repair it first!).`;
+        contextBlocks.push(block);
+        deterministicAnswer = block;
       }
     } else if (/\b(best.?of.?n|tournament)\b/i.test(lower) && /\b(run|start|execute|test)\b/i.test(lower)) {
       const bonRes = await this.registry.invoke("autonomous_fix", () =>

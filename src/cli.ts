@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AegisClient } from "../sdk/aegis-client.ts";
 import { buildPageRankRepoMap } from "./aci/repo-map.ts";
+import { localizeRepositoryFaults } from "./analysis/fault-localizer.ts";
 import { runBenchmarkRace, runMultiRepoEvalSuite } from "./benchmark.ts";
 import { DEFAULT_ENTERPRISE_POLICY, executeBlueprintRun } from "./blueprint.ts";
 import { initRepoConfig } from "./config.ts";
@@ -16,6 +17,7 @@ import {
 import { runRedTeamGauntlet } from "./security/redteam.ts";
 import { startControlPlaneServer } from "./server.ts";
 import { runSelfTrainingCurriculum } from "./trainer.ts";
+import { runDiffMutationTest } from "./verification/mutation-tester.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, "..");
@@ -44,6 +46,26 @@ async function main(): Promise<void> {
     console.log(`\n=== AegisHarness v8 Personalized PageRank RepoMap ($0 LLM cost) ===`);
     console.log(`Indexed: ${map.totalFilesIndexed} files | ${map.totalSymbols} symbols | ~${map.estimatedTokens} tokens\n`);
     console.log(map.renderedMap + "\n");
+    return;
+  }
+
+  if (cmd === "fault-localize") {
+    const target = process.argv[3] ? resolve(PROJECT_ROOT, process.argv[3]) : DEFAULT_SAMPLE_REPO;
+    const hint = process.argv[4] ?? "";
+    const report = localizeRepositoryFaults({ repoPath: target, taskHint: hint });
+    console.log(`\n=== AegisHarness v10 SBFL Fault Localizer (Ochiai + Tarantula + Tarjan SCC) ===`);
+    console.log(report.renderedContext + "\n");
+    return;
+  }
+
+  if (cmd === "mutation-test") {
+    const target = process.argv[3] ? resolve(PROJECT_ROOT, process.argv[3]) : DEFAULT_SAMPLE_REPO;
+    const report = runDiffMutationTest({ repoPath: target, maxMutants: 10 });
+    console.log(`\n=== AegisHarness v10 Diff-Scoped Mutation Testing Gate (DeMillo 1978 / ICSE 2018) ===`);
+    console.log(`Baseline Passed: ${report.baselinePassed} | Score: ${report.mutationScorePct}% (${report.grade}) | Killed: ${report.killedCount}/${report.totalMutants}`);
+    for (const m of report.mutants) {
+      console.log(`  [${m.status.toUpperCase()}] ${m.id} ${m.file}:${m.line} (${m.operator}): ${m.original} -> ${m.mutated}`);
+    }
     return;
   }
 

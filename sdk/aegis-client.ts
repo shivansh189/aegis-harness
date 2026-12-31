@@ -1,13 +1,18 @@
 import { createHmac } from "node:crypto";
 import type { BackupSnapshotInfo, FeatureFlags } from "../src/platform.ts";
 import type { PublishPrResult } from "../src/integrations/github-pr.ts";
+import type { FaultLocalizationReport } from "../src/analysis/fault-localizer.ts";
 import type { MultiRepoEvalReport } from "../src/benchmark.ts";
+import type { CausalDagReport } from "../src/orchestration/causal-dag.ts";
 import type { OptimizerStatsReport } from "../src/optimizer.ts";
 import type { FleetStatus } from "../src/queue.ts";
 import type { RepoScanReport } from "../src/scanner.ts";
 import type { AttestationVerifyResult, SignedAttestationBundle } from "../src/security/attestation.ts";
+import type { MerkleInclusionProof } from "../src/security/merkle-proof.ts";
 import type { VaultSecretMetadata } from "../src/security/vault.ts";
 import type { ToolTelemetryEntry } from "../src/tools/tool-registry.ts";
+import type { DeltaDebugResult, PatchChangeAtom } from "../src/verification/delta-debugger.ts";
+import type { MutationTestReport } from "../src/verification/mutation-tester.ts";
 import type {
   ApprovalTicket,
   FleetJob,
@@ -348,6 +353,53 @@ export class AegisClient {
       throw new Error(`Compliance report error (${res.status}): ${await res.text()}`);
     }
     return res.text();
+  }
+
+  // --- v10 Foundational CS Paper APIs: SBFL + Tarjan SCC, Mutation Gate, ddmin, Merkle Proofs, Vector-Clock Causal DAG ---
+
+  async faultLocalize(input?: {
+    repoPath?: string;
+    taskHint?: string;
+    testCommand?: string;
+  }): Promise<{ report: FaultLocalizationReport }> {
+    return this.requestJson("POST", "/v1/analysis/fault-localize", input ?? {});
+  }
+
+  async runMutationTest(input?: {
+    repoPath?: string;
+    diffText?: string;
+    targetFiles?: string[];
+    maxMutants?: number;
+  }): Promise<{ report: MutationTestReport }> {
+    return this.requestJson("POST", "/v1/verification/mutation-test", input ?? {});
+  }
+
+  async minimizePatch(input: {
+    repoPath?: string;
+    changes: PatchChangeAtom[];
+    testCommand?: string;
+  }): Promise<{ result: DeltaDebugResult<PatchChangeAtom> }> {
+    return this.requestJson("POST", "/v1/verification/delta-minimize", input);
+  }
+
+  async getMerkleProof(
+    runId: string,
+    index = 0,
+  ): Promise<{ runId: string; merkleRoot: string; treeDepth: number; proof: MerkleInclusionProof }> {
+    return this.requestJson(
+      "GET",
+      `/v1/runs/${encodeURIComponent(runId)}/merkle-proof?index=${encodeURIComponent(String(index))}`,
+    );
+  }
+
+  async verifyMerkleProof(
+    proof: MerkleInclusionProof,
+  ): Promise<{ valid: boolean; computedRoot: string; reason: string }> {
+    return this.requestJson("POST", "/v1/merkle/verify", proof);
+  }
+
+  async getCausalDag(runId: string): Promise<{ runId: string; dag: CausalDagReport }> {
+    return this.requestJson("GET", `/v1/runs/${encodeURIComponent(runId)}/causal-dag`);
   }
 
   private async requestJson<T>(

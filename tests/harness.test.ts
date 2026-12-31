@@ -9,6 +9,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SafeCodeACI } from "../src/aci/code-editor.ts";
 import { buildPageRankRepoMap } from "../src/aci/repo-map.ts";
+import {
+  computeOchiai,
+  findTarjanSCC,
+  localizeRepositoryFaults,
+} from "../src/analysis/fault-localizer.ts";
 import { runBenchmarkRace, runMultiRepoEvalSuite } from "../src/benchmark.ts";
 import { AegisClient } from "../sdk/aegis-client.ts";
 import { DEFAULT_ENTERPRISE_POLICY, executeBlueprintRun } from "../src/blueprint.ts";
@@ -20,10 +25,20 @@ import { EpisodicReflexionStore } from "../src/memory/episodic-reflexion.ts";
 import { FreehandMemory } from "../src/memory.ts";
 import { ResourceMeter } from "../src/meter.ts";
 import { executeBestOfNTournament } from "../src/orchestration/best-of-n.ts";
+import {
+  compareVectorClocks,
+  VectorClockTracker,
+} from "../src/orchestration/causal-dag.ts";
 import { FailoverLLMProvider } from "../src/providers/failover.ts";
 import { LiveSimulatorProvider } from "../src/providers/simulator.ts";
 import { ModelRouter } from "../src/router.ts";
 import { DockerContainerBackend, selectSandboxBackend } from "../src/security/backends.ts";
+import {
+  buildMerkleTree,
+  generateMerkleInclusionProof,
+  verifyMerkleAppendOnlyConsistency,
+  verifyMerkleInclusionProof,
+} from "../src/security/merkle-proof.ts";
 import { evaluateDiffPolicy } from "../src/security/policy-engine.ts";
 import { BlindCredentialProxy } from "../src/security/proxy.ts";
 import { IsolatedWorkspaceSandbox } from "../src/security/sandbox.ts";
@@ -32,6 +47,8 @@ import { EncryptedSecretVault } from "../src/security/vault.ts";
 import { startControlPlaneServer } from "../src/server.ts";
 import { ResilientToolRegistry, sanitizeExternalToolOutput } from "../src/tools/tool-registry.ts";
 import { runSelfTrainingCurriculum } from "../src/trainer.ts";
+import { ddmin, minimizePatchWithDdmin } from "../src/verification/delta-debugger.ts";
+import { runDiffMutationTest } from "../src/verification/mutation-tester.ts";
 import { StepLevelCritic } from "../src/verification/step-critic.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1730,15 +1747,15 @@ test("v9 ResilientToolRegistry Circuit Breakers, CaMeL Web Sanitizer, Isolated C
       return { tools, text };
     };
 
-    // 4a. GET /v1/harness/tools exposes all 9 circuit-breaker-protected tools
+    // 4a. GET /v1/harness/tools exposes all 11 circuit-breaker-protected tools
     const toolsRes = await fetch(`${srv.url}/v1/harness/tools`);
     assert.equal(toolsRes.status, 200);
     const toolsJson = (await toolsRes.json()) as {
       version: string;
       tools: Array<{ id: string; circuitState: string }>;
     };
-    assert.equal(toolsJson.version, "9.0.0");
-    assert.equal(toolsJson.tools.length, 9);
+    assert.equal(toolsJson.version, "10.0.0");
+    assert.equal(toolsJson.tools.length, 11);
     assert.ok(toolsJson.tools.every((t) => t.circuitState === "closed"));
 
     // 4b. Hinglish Clock ("aaj kaun sa din hai") -> fires Live Clock, never refuses
@@ -1814,6 +1831,190 @@ test("v9 ResilientToolRegistry Circuit Breakers, CaMeL Web Sanitizer, Isolated C
   } finally {
     await srv.close();
     await new Promise<void>((r) => mockLlm.close(() => r()));
+    rmSync(runsDir, { recursive: true, force: true });
+  }
+});
+
+test("v10 Classic CS Paper Engines: Tarjan SCC + Ochiai SBFL, DeMillo Mutation Gate, RFC-6962 Merkle Proofs, Lamport Vector Clocks, & Zeller ddmin", async () => {
+  const workDir = mkdtempSync(join(tmpdir(), "aegis-v10-cs-"));
+  const runsDir = mkdtempSync(join(tmpdir(), "aegis-v10-runs-"));
+  try {
+    // 1. Tarjan's SCC (1972) detects cyclic dependencies in O(|V|+|E|) + Ochiai SBFL (2007) pinpoints sample-repo bug
+    const graph = new Map<string, string[]>([
+      ["a.ts", ["b.ts"]],
+      ["b.ts", ["c.ts"]],
+      ["c.ts", ["a.ts", "d.ts"]],
+      ["d.ts", []],
+    ]);
+    const scc = findTarjanSCC(graph);
+    assert.equal(scc.cycles.length, 1);
+    assert.deepEqual(scc.cycles[0], ["a.ts", "b.ts", "c.ts"]);
+    assert.equal(computeOchiai(2, 0, 0), 1);
+
+    const sbfl = localizeRepositoryFaults({
+      repoPath: SAMPLE_REPO,
+      taskHint: "calculateInvoice billing discount",
+    });
+    assert.ok(sbfl.topSuspects.length >= 1);
+    assert.equal(sbfl.topSuspects[0].file, "src/billing.js");
+    assert.ok(sbfl.topSuspects[0].ochiai >= 0.85, `Expected high Ochiai for src/billing.js, got ${sbfl.topSuspects[0].ochiai}`);
+
+    // 2. DeMillo-Lipton-Sayward (1978) / Google ICSE (2018) Diff-Scoped Mutation Testing Gate
+    const mutDir = join(workDir, "mut-repo");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(mutDir, "src"), { recursive: true });
+    mkdirSync(join(mutDir, "test"), { recursive: true });
+    writeFileSync(
+      join(mutDir, "src", "calc.js"),
+      "export function computeFee(x) {\n  if (x > 0) {\n    return x * 2 + 5;\n  }\n  return 0;\n}\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(mutDir, "test", "calc.test.js"),
+      'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { computeFee } from "../src/calc.js";\ntest("strong", () => {\n  assert.equal(computeFee(4), 13);\n  assert.equal(computeFee(0), 0);\n  assert.equal(computeFee(-3), 0);\n});\n',
+      "utf8",
+    );
+    const strongMut = runDiffMutationTest({ repoPath: mutDir, maxMutants: 6 });
+    assert.equal(strongMut.baselinePassed, true);
+    assert.ok(strongMut.totalMutants >= 2);
+    assert.equal(strongMut.survivedCount, 0);
+    assert.equal(strongMut.mutationScorePct, 100);
+    assert.equal(strongMut.grade, "STRONG");
+
+    // Weak test suite MUST let mutants survive!
+    writeFileSync(
+      join(mutDir, "test", "calc.test.js"),
+      'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { computeFee } from "../src/calc.js";\ntest("weak", () => { assert.equal(typeof computeFee, "function"); });\n',
+      "utf8",
+    );
+    const weakMut = runDiffMutationTest({ repoPath: mutDir, maxMutants: 6 });
+    assert.equal(weakMut.baselinePassed, true);
+    assert.ok(weakMut.survivedCount >= 2);
+    assert.equal(weakMut.grade, "WEAK");
+
+    // 3. Ralph Merkle (1979) / RFC-6962 Binary Merkle Audit Tree + O(log N) Proof + Append-Only Consistency
+    const leaves = Array.from({ length: 10 }, (_, i) => `event_${i}:hash_${i}`);
+    const tree = buildMerkleTree(leaves);
+    assert.equal(tree.leafCount, 10);
+    assert.equal(tree.depth, 4);
+    const proof = generateMerkleInclusionProof(tree, 7);
+    assert.equal(proof.path.length, 4);
+    assert.equal(verifyMerkleInclusionProof(proof).valid, true);
+    // 1-char tamper MUST fail
+    const tamperedProof = { ...proof, leafHash: "0".repeat(64) };
+    assert.equal(verifyMerkleInclusionProof(tamperedProof).valid, false);
+    // Append-only consistency check
+    assert.equal(verifyMerkleAppendOnlyConsistency(leaves.slice(0, 6), leaves).consistent, true);
+    const rewritten = [...leaves];
+    rewritten[2] = "event_2:REWRITTEN";
+    assert.equal(verifyMerkleAppendOnlyConsistency(leaves.slice(0, 6), rewritten).consistent, false);
+
+    // 4. Leslie Lamport (1978) & Fidge/Mattern (1988) Vector-Clock Causal DAG & Concurrent Race Detector
+    const vc = new VectorClockTracker();
+    const start = vc.recordLocal({ actor: "orchestrator", action: "dispatch" });
+    const w1 = vc.recordReceive({
+      actor: "worker_a",
+      action: "edit_billing",
+      senderNode: start,
+      resourcePath: "src/billing.js",
+      accessMode: "write",
+    });
+    const w2 = vc.recordReceive({
+      actor: "worker_b",
+      action: "edit_billing_concurrently",
+      senderNode: start,
+      resourcePath: "src/billing.js",
+      accessMode: "write",
+    });
+    assert.equal(compareVectorClocks(start.vectorClock, w1.vectorClock), "before");
+    assert.equal(compareVectorClocks(w1.vectorClock, w2.vectorClock), "concurrent");
+    const dag = vc.buildReport();
+    assert.equal(dag.raceFree, false);
+    assert.equal(dag.racesDetected.length, 1);
+    assert.ok(dag.mermaidDiagram.includes("flowchart LR"));
+
+    // 5. Andreas Zeller ddmin Delta Debugging (1999/2002) — Pure 1-Minimal + Real-Repo Bloat Stripping
+    const rawItems = Array.from({ length: 12 }, (_, i) => i);
+    const minRes = await ddmin(rawItems, (sub) => sub.includes(3) && sub.includes(9));
+    assert.deepEqual(minRes.minimalItems, [3, 9]);
+    assert.equal(minRes.is1Minimal, true);
+    assert.ok(minRes.bloatRemovedPct > 80);
+
+    // Real-repo ddmin strips 3 dead comment atoms and keeps ONLY the 1 essential bugfix atom
+    const ddDir = join(workDir, "dd-repo");
+    mkdirSync(join(ddDir, "src"), { recursive: true });
+    mkdirSync(join(ddDir, "test"), { recursive: true });
+    writeFileSync(
+      join(ddDir, "src", "sum.js"),
+      "// header\nexport function add(a, b) {\n  // body\n  return a - b;\n}\n// footer\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(ddDir, "test", "sum.test.js"),
+      'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { add } from "../src/sum.js";\ntest("adds", () => assert.equal(add(2, 3), 5));\n',
+      "utf8",
+    );
+    const patchMin = await minimizePatchWithDdmin({
+      repoPath: ddDir,
+      changes: [
+        { id: "bloat1", file: "src/sum.js", target: "// header", replacement: "// bloat header" },
+        { id: "real_fix", file: "src/sum.js", target: "return a - b;", replacement: "return a + b;" },
+        { id: "bloat2", file: "src/sum.js", target: "// body", replacement: "// bloat body" },
+        { id: "bloat3", file: "src/sum.js", target: "// footer", replacement: "// bloat footer" },
+      ],
+    });
+    assert.equal(patchMin.minimalCount, 1);
+    assert.equal(patchMin.minimalItems[0].id, "real_fix");
+    assert.equal(patchMin.bloatRemovedPct, 75);
+
+    // 6. Live Control Plane v10 Endpoints + Attestation Merkle Root + SDK + Chat SBFL Tool!
+    const srv = await startControlPlaneServer({
+      port: 0,
+      defaultRepoPath: SAMPLE_REPO,
+      runsBaseDir: runsDir,
+      provider: "simulator",
+    });
+    try {
+      const client = new AegisClient({ baseUrl: srv.url, apiKey: srv.defaultApiKey });
+      const { run } = await client.run({
+        task: "Ticket FIN-402: Fix src/billing.js discount/tax ordering.",
+        enableSwarm: true,
+      });
+      assert.ok(run.merkleRoot && run.merkleRoot.length === 64);
+      assert.equal(run.causalRaceFree, true);
+
+      const attest = await client.getAttestation(run.runId);
+      assert.equal(attest.payload.merkleRoot, run.merkleRoot);
+
+      const mp = await client.getMerkleProof(run.runId, 2);
+      assert.equal(mp.merkleRoot, run.merkleRoot);
+      const mpVer = await client.verifyMerkleProof(mp.proof);
+      assert.equal(mpVer.valid, true);
+
+      const runDag = await client.getCausalDag(run.runId);
+      assert.equal(runDag.dag.raceFree, true);
+      assert.ok(runDag.dag.actors.includes("security_auditor"));
+
+      const flApi = await client.faultLocalize({ repoPath: "sample-repo", taskHint: "calculateInvoice" });
+      assert.equal(flApi.report.topSuspects[0].file, "src/billing.js");
+
+      // Chat Harness triggers SBFL Ochiai live!
+      const chatFl = await fetch(`${srv.url}/v1/model/chat/stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: "Localize faults in sample-repo using Ochiai SBFL",
+          allowWebSearch: false,
+          baseUrl: "http://127.0.0.1:1",
+        }),
+      });
+      const chatFlBody = await chatFl.text();
+      assert.ok(chatFlBody.includes("SBFL Ochiai") && chatFlBody.includes("src/billing.js"));
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
     rmSync(runsDir, { recursive: true, force: true });
   }
 });

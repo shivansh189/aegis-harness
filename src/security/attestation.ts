@@ -10,6 +10,7 @@ import {
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { RunResult } from "../types.ts";
+import { buildMerkleTreeFromLedger } from "./merkle-proof.ts";
 
 export interface AttestationPayload {
   schemaVersion: "aegis.attestation.v1";
@@ -24,6 +25,7 @@ export interface AttestationPayload {
   diffSha256: string;
   ledgerEventCount: number;
   ledgerHeadHash: string;
+  merkleRoot: string;
   auditChainValid: boolean;
   testsPassed: boolean;
   verifierPassed: boolean;
@@ -91,6 +93,7 @@ export class AttestationAuthority {
     const lastEv = run.events[run.events.length - 1];
     const lastCheckpoint = run.checkpoints[run.checkpoints.length - 1];
     const diffSha256 = createHash("sha256").update(run.finalDiff ?? "").digest("hex");
+    const merkleRoot = run.merkleRoot ?? buildMerkleTreeFromLedger(run.events).merkleRoot;
 
     const payload: AttestationPayload = {
       schemaVersion: "aegis.attestation.v1",
@@ -105,6 +108,7 @@ export class AttestationAuthority {
       diffSha256,
       ledgerEventCount: run.events.length,
       ledgerHeadHash: lastEv?.hash ?? "NONE",
+      merkleRoot,
       auditChainValid: run.auditChainValid,
       testsPassed: run.testsPassed,
       verifierPassed: run.verifierPassed,
