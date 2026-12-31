@@ -23,3 +23,25 @@ jobs:
             exit 0
           fi
           node src/cli.ts verify-attestation aegis-attestation.json
+
+  enterprise-sre-and-appsec-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Full History (for Gitleaks)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22+
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Gitleaks + Built-In Secret & Git-History Audit
+        run: node scripts/audit-secrets.ts
+
+      - name: Run Budget Mobile Slow-4G Performance, A11y & SEO Audit
+        run: node scripts/audit-mobile-perf.ts
+
+      - name: Run 100-Concurrent-User x 10s Load Benchmark
+        run: node scripts/audit-load.ts 100 10
