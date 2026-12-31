@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildPageRankRepoMap } from "./aci/repo-map.ts";
 import { AegisLmKnowledgeEngine } from "./aegislm-engine.ts";
 import { ApprovalManager } from "./approvals.ts";
+import { AegisChatHarness } from "./chat-harness.ts";
 import {
   runBenchmarkRace,
   runMultiRepoEvalSuite,
@@ -126,6 +127,12 @@ export async function startControlPlaneServer(
   const featureFlags = new FeatureFlagStore(options.runsBaseDir);
   const backups = new BackupArchiveManager(options.runsBaseDir);
   const aegisLm = new AegisLmKnowledgeEngine(PROJECT_ROOT, options.runsBaseDir);
+  const chatHarness = new AegisChatHarness({
+    projectRoot: PROJECT_ROOT,
+    runsBaseDir: options.runsBaseDir,
+    defaultRepoPath: options.defaultRepoPath,
+    knowledge: aegisLm,
+  });
   const telemetry = new TelemetryMonitor();
   const idempotency = new IdempotencyStore();
   const eventBus = new ControlPlaneEventBus();
@@ -863,20 +870,35 @@ export async function startControlPlaneServer(
         const startedStream = Date.now();
         let streamedFromNeural = false;
 
-        // Try streaming directly from live local llama-server (Qwen2.5-3B-Instruct)
+        // 1. Run AegisChatHarness pre-execution tools (Live Clock, Web Search, Weather, Calc, RepoMap, Red-Team, Best-of-N, Sandbox)
+        const harnessCtx = await chatHarness.prepareTurn({
+          question: String(lastUserMsg ?? ""),
+          history,
+          allowWebSearch: body.allowWebSearch !== false,
+        });
+        for (const step of harnessCtx.toolSteps) {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ tool: step })}\n\n`);
+          }
+        }
+
+        // 2. Stream directly from live local llama-server (Qwen2.5-3B-Instruct) grounded with live harness tool outputs
         try {
           const probe = await fetch(`${targetBase}/health`, { signal: AbortSignal.timeout(1200) });
           if (probe.ok) {
-            const { messages: neuralMsgs } = aegisLm.buildNeuralMessages(String(lastUserMsg ?? ""), history);
+            const lowTemp = harnessCtx.toolSteps.some((s) =>
+              ["live_clock", "precision_calc", "live_weather", "red_team", "repo_scan"].includes(s.tool),
+            );
             const upstream = await fetch(`${targetBase}/v1/chat/completions`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 model: "qwen2.5-3b-instruct",
-                messages: neuralMsgs,
+                messages: harnessCtx.messages,
                 stream: true,
                 max_tokens: typeof body.maxTokens === "number" ? body.maxTokens : 768,
-                temperature: typeof body.temperature === "number" ? body.temperature : 0.65,
+                temperature:
+                  typeof body.temperature === "number" ? body.temperature : lowTemp ? 0.2 : 0.6,
               }),
               signal: AbortSignal.timeout(120_000),
             });
@@ -914,7 +936,8 @@ export async function startControlPlaneServer(
                 res.write(
                   `data: ${JSON.stringify({
                     done: true,
-                    model: "Aegis 3B (Qwen2.5-3B Local)",
+                    model: "Aegis 3B · Harness",
+                    toolsUsed: harnessCtx.toolSteps.length,
                     latencyMs: Date.now() - startedStream,
                   })}\n\n`,
                 );
@@ -924,17 +947,20 @@ export async function startControlPlaneServer(
             }
           }
         } catch {
-          // fall back gracefully below if local neural server is not yet started
+          // fall back gracefully below if local neural server is offline
         }
 
         if (!streamedFromNeural) {
-          const result = await aegisLm.answerQuestion({
-            question: String(lastUserMsg ?? ""),
-            history,
-            upstreamModelUrl: null,
-          });
-          // Smooth word-chunk fallback stream
-          const chunks = result.answer.match(/\S+\s*/g) ?? [result.answer];
+          const fallbackText =
+            harnessCtx.directAnswer ??
+            (
+              await aegisLm.answerQuestion({
+                question: String(lastUserMsg ?? ""),
+                history,
+                upstreamModelUrl: null,
+              })
+            ).answer;
+          const chunks = fallbackText.match(/\S+\s*/g) ?? [fallbackText];
           for (const ch of chunks) {
             if (res.writableEnded) break;
             res.write(`data: ${JSON.stringify({ delta: ch })}\n\n`);
@@ -943,7 +969,8 @@ export async function startControlPlaneServer(
             res.write(
               `data: ${JSON.stringify({
                 done: true,
-                model: "Aegis (Offline Fallback)",
+                model: "Aegis Harness",
+                toolsUsed: harnessCtx.toolSteps.length,
                 latencyMs: Date.now() - startedStream,
               })}\n\n`,
             );

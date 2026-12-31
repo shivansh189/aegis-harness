@@ -1561,6 +1561,36 @@ test("v8 Parallel Best-of-N Tournament + Control Plane /v1/repos/map & /v1/runs/
     assert.equal(epRes.status, 200);
     const epJson = (await epRes.json()) as { episodes: unknown[] };
     assert.ok(epJson.episodes.length >= 1);
+
+    // 4. AegisChatHarness SSE streaming resolves live date/time, precision calc, and live Red-Team tool without refusals!
+    const dateStreamRes = await fetch(`${srv.url}/v1/model/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "What is the day and date today?", allowWebSearch: false }),
+    });
+    assert.equal(dateStreamRes.status, 200);
+    const dateBody = await dateStreamRes.text();
+    assert.ok(dateBody.includes("Live Clock"), "Must invoke Live Clock harness tool");
+    assert.ok(!/don't have access|cannot access|need access/i.test(dateBody), "Must never refuse date questions");
+
+    const calcStreamRes = await fetch(`${srv.url}/v1/model/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Calculate 17.5% of 84200", allowWebSearch: false }),
+    });
+    assert.equal(calcStreamRes.status, 200);
+    const calcBody = await calcStreamRes.text();
+    assert.ok(calcBody.includes("Precision Calc"));
+    assert.ok(calcBody.includes("14,735"));
+
+    const rtStreamRes = await fetch(`${srv.url}/v1/model/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Run red-team security gauntlet", allowWebSearch: false }),
+    });
+    assert.equal(rtStreamRes.status, 200);
+    const rtBody = await rtStreamRes.text();
+    assert.ok(rtBody.includes("Red-Team") && rtBody.includes("A+"));
   } finally {
     await srv.close();
     rmSync(runsDir, { recursive: true, force: true });

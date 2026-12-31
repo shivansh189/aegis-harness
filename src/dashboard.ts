@@ -321,6 +321,13 @@ export function renderDashboardHtml(): string {
     }
     @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } }
     .ai-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+    .tool-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .tool-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px;
+      background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.26);
+      color: var(--gold-soft); font-size: 11px; font-weight: 500;
+    }
+    .tool-pill span.dim { color: var(--muted); font-weight: 400; }
     .copy-btn {
       height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid transparent;
       background: transparent; color: var(--muted); font-size: 11.5px; cursor: pointer;
@@ -1015,12 +1022,13 @@ export function renderDashboardHtml(): string {
       const starSvg = '<svg width="22" height="22" viewBox="0 0 24 24" fill="#facc15" style="filter:drop-shadow(0 0 8px rgba(250,204,21,0.65))"><path d="M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3L12 2z"/></svg>';
       row.innerHTML =
         '<div class="ai-star-wrap">' + starSvg + '</div>' +
-        '<div class="ai-body"><div class="ai-content"><span class="stream-cursor"></span></div>' +
+        '<div class="ai-body"><div class="tool-strip" style="display:none;"></div><div class="ai-content"><span class="stream-cursor"></span></div>' +
         '<div class="ai-actions" style="display:none;"><button type="button" class="copy-btn">Copy</button></div></div>';
       chatMessages.appendChild(row);
       const sc = document.getElementById('chatScroll');
       sc.scrollTop = sc.scrollHeight;
       return {
+        toolsEl: row.querySelector('.tool-strip'),
         contentEl: row.querySelector('.ai-content'),
         actionsEl: row.querySelector('.ai-actions'),
         copyBtn: row.querySelector('.copy-btn'),
@@ -1070,6 +1078,14 @@ export function renderDashboardHtml(): string {
             if (!t.startsWith('data:')) continue;
             try {
               const ev = JSON.parse(t.slice(5).trim());
+              if (ev.tool) {
+                turn.toolsEl.style.display = 'flex';
+                const pill = document.createElement('span');
+                pill.className = 'tool-pill';
+                pill.innerHTML = '⚡ ' + escapeHtml(ev.tool.label || ev.tool.tool) + (ev.tool.detail ? ' <span class="dim">· ' + escapeHtml(ev.tool.detail) + '</span>' : '');
+                turn.toolsEl.appendChild(pill);
+                sc.scrollTop = sc.scrollHeight;
+              }
               if (ev.delta) {
                 fullText += ev.delta;
                 turn.contentEl.innerHTML = renderRichMarkdown(fullText, true);
