@@ -77,6 +77,7 @@ export class EpisodicReflexionStore {
   }
 
   retrieveRelevant(queryText: string, topK = 3): Array<{ episode: ReflexionEpisode; score: number }> {
+    this.load();
     const qTokens = Array.from(new Set(tokenize(queryText)));
     if (qTokens.length === 0 || this.episodes.length === 0) return [];
 
@@ -113,6 +114,7 @@ export class EpisodicReflexionStore {
   }
 
   listEpisodes(limit = 50): ReflexionEpisode[] {
+    this.load();
     return this.episodes
       .slice(-limit)
       .reverse()
