@@ -5,9 +5,13 @@
   "description": "AegisHarness v5: Zero-Dependency Enterprise AI Agent Platform with Cross-Provider Failover HA, AES-256-GCM Write-Only Secret Vault, Admin RBAC, Ed25519 Offline CI Attestation Gate, Live Judge Attack Sandbox, Python+TypeScript SDKs, UCB1 Bandit Optimizer, Parallel Swarm, Blind-Credential Proxy, MCP RBAC Gateway, and Time-Travel Forking.",
   "scripts": {
     "run-agent": "node src/cli.ts run",
+    "init-repo": "node src/cli.ts init",
+    "repo-map": "node src/cli.ts map",
+    "best-of-n": "node src/cli.ts best-of-n",
     "train": "node src/cli.ts train",
     "build:dataset": "python model-training/build_real_dataset.py --mode local-only",
     "train:micro": "python model-training/micro_gpt.py --train --steps 240",
+    "setup:llm": "python model-training/setup_local_llm.py",
     "serve:model": "python model-training/serve_aegislm.py --port 8000",
     "audit:load": "node scripts/audit-load.ts 100 10",
     "audit:perf": "node scripts/audit-mobile-perf.ts",

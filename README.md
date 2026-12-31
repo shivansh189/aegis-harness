@@ -32,7 +32,14 @@
   - **Real-World Multi-Source Dataset Builder (`model-training/build_real_dataset.py`):** Merges HuggingFace general chat (`ultrachat_200k`), coding (`Magicoder-Evol-Instruct-110K`), tool calling (`glaive-function-calling-v2`), DPO preferences (`ultrafeedback-binarized`), and Aegis verified trajectories.
   - **Free GPU QLoRA SFT + DPO Trainer (`model-training/train_aegislm.py` + `model-training/AegisLM_Colab_Trainer.ipynb`):** Fine-tune `Qwen2.5-Coder-3B/7B` for `$0` on Colab T4 / Kaggle 2xT4 and export `AegisLM-Q4_K_M.gguf` for fast CPU inference.
   - **From-Scratch Pure-NumPy GPT Transformer (`model-training/micro_gpt.py`):** Real BPE tokenizer + multi-head causal Transformer + verified analytical backprop (`--grad-check`) + AdamW trained live on CPU (`npm run train:micro`).
-  - **Local OpenAI-Compatible Model Server (`model-training/serve_aegislm.py`) + Native `aegislm` Provider:** `GET /v1/model/status`, `POST /v1/model/chat`, and `$0` sovereign routing via `AEGISLM_BASE_URL`.
+  - **Local OpenAI-Compatible Model Server (`model-training/serve_aegislm.py`) + Native `aegislm` Provider:** `GET /v1/model/status`, `POST /v1/model/chat`, `POST /v1/model/chat/stream` (live SSE token streaming via local `Qwen2.5-3B-Instruct`), and `$0` sovereign routing via `AEGISLM_BASE_URL`.
+- **Research-Grade Implementable Agent Harness Layer (v8):**
+  - **Personalized PageRank Structural RepoMap (`src/aci/repo-map.ts`, Aider-inspired):** Builds a directed symbol/import graph and ranks task-relevant symbols in `< 850 tokens` (`npm run repo-map`, `POST /v1/repos/map`).
+  - **SWE-agent Agent-Computer Interface (`src/aci/code-editor.ts`, NeurIPS 2024):** Structured `view_file`, `search_code`, and surgical `edit_file` tools with automatic post-edit syntax checking (`node --check`, `py_compile`, `JSON.parse`) and **atomic rollback on syntax errors**.
+  - **Cross-Repo Episodic Reflexion Memory (`src/memory/episodic-reflexion.ts`, NeurIPS 2023 + ExpeL AAAI 2024):** Persists structured `(failureSymptom -> verbalReflection -> verifiedPattern)` episodes and retrieves analogous debugging lessons across different repositories (`GET /v1/memory/episodes`).
+  - **Process Reward Step-Level Critic (`src/verification/step-critic.ts`, ICLR 2024 / AgentPRM):** Scores every agent turn in real time, catching test-deletion/assertion-weakening reward hacking and off-track budget burn early.
+  - **CaMeL Dual-Channel Taint Tracker (`src/security/taint-tracker.ts`, Google DeepMind 2025):** Tracks data provenance (`trusted_user` vs `untrusted_external`) and blocks/escalates tainted data flowing into write or exfiltration sinks by design.
+  - **Parallel Best-of-N Tournament Runner (`src/orchestration/best-of-n.ts`, Agentless / SWE-Search ICLR 2025) + Declarative `aegis.config.json` (`src/config.ts`):** Races isolated candidate strategies concurrently, selects the highest-scoring verified patch via a deterministic 100-point rubric (`npm run best-of-n`, `POST /v1/runs/best-of-n`), and onboards any repo in 1 command (`npm run init-repo`).
 
 ---
 

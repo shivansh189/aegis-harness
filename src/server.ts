@@ -4,6 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildPageRankRepoMap } from "./aci/repo-map.ts";
+import { AegisLmKnowledgeEngine } from "./aegislm-engine.ts";
 import { ApprovalManager } from "./approvals.ts";
 import {
   runBenchmarkRace,
@@ -36,7 +38,9 @@ import {
   verifyGitHubHmac,
 } from "./integrations/webhooks.ts";
 import { RuleMemoryStore } from "./ledger.ts";
+import { EpisodicReflexionStore } from "./memory/episodic-reflexion.ts";
 import { exportOpenTelemetryTrace, renderPrometheusMetrics } from "./observability.ts";
+import { executeBestOfNTournament } from "./orchestration/best-of-n.ts";
 import { BanditRoutingOptimizer } from "./optimizer.ts";
 import { BackupArchiveManager, FeatureFlagStore, paginateArray } from "./platform.ts";
 import { detectConfiguredFailoverOrder } from "./providers/failover.ts";
@@ -113,6 +117,7 @@ export async function startControlPlaneServer(
   const activeHandles = new Map<string, ActiveRunHandle>();
   const runStore = new PersistentRunStore(options.runsBaseDir);
   const ruleStore = new RuleMemoryStore(options.runsBaseDir);
+  const episodicMemory = new EpisodicReflexionStore(options.runsBaseDir);
   const approvals = new ApprovalManager(options.runsBaseDir);
   const tenants = new TenantManager(options.runsBaseDir, DEFAULT_ENTERPRISE_POLICY);
   const vault = new EncryptedSecretVault(options.runsBaseDir);
@@ -120,6 +125,7 @@ export async function startControlPlaneServer(
   const optimizer = new BanditRoutingOptimizer(options.runsBaseDir);
   const featureFlags = new FeatureFlagStore(options.runsBaseDir);
   const backups = new BackupArchiveManager(options.runsBaseDir);
+  const aegisLm = new AegisLmKnowledgeEngine(PROJECT_ROOT, options.runsBaseDir);
   const telemetry = new TelemetryMonitor();
   const idempotency = new IdempotencyStore();
   const eventBus = new ControlPlaneEventBus();
@@ -516,6 +522,80 @@ export async function startControlPlaneServer(
         return;
       }
 
+      if (method === "POST" && url.pathname === "/v1/repos/map") {
+        const body = await readJsonBody(req);
+        const target =
+          typeof body.repoPath === "string" && body.repoPath.trim()
+            ? validateSafeScanPath(body.repoPath.trim())
+            : options.defaultRepoPath;
+        const map = buildPageRankRepoMap({
+          repoPath: target,
+          taskHint: typeof body.taskHint === "string" ? body.taskHint : undefined,
+          tokenBudget: typeof body.tokenBudget === "number" ? body.tokenBudget : 900,
+        });
+        sendJson(res, 200, { map });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/v1/memory/episodes") {
+        const q = url.searchParams.get("q");
+        if (q && q.trim()) {
+          respondJson(200, {
+            query: q,
+            hits: episodicMemory.retrieveRelevant(q, 5),
+          });
+        } else {
+          respondJson(200, {
+            episodes: episodicMemory.listEpisodes(30),
+          });
+        }
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/v1/runs/best-of-n") {
+        const body = await readJsonBody(req);
+        const targetRepo =
+          typeof body.repoPath === "string" && body.repoPath.trim()
+            ? validateSafeScanPath(body.repoPath.trim())
+            : options.defaultRepoPath;
+        const task =
+          typeof body.task === "string" && body.task.trim()
+            ? body.task.trim()
+            : "Ticket FIN-402: Fix src/billing.js discount/tax ordering and harden edge cases.";
+        const report = await executeBestOfNTournament({
+          baseConfig: {
+            task,
+            repoPath: targetRepo,
+            policy: DEFAULT_ENTERPRISE_POLICY,
+            mode: "aegis",
+            provider: detectAvailableProvider(options.provider),
+            testCommand: typeof body.testCommand === "string" ? body.testCommand : "node --test",
+            enableMcp: true,
+            enableSwarm: true,
+          },
+          runsBaseDir: options.runsBaseDir,
+        });
+        registerCompletedHandle(report.winnerHandle);
+        sendJson(res, 200, {
+          winnerLabel: report.winnerLabel,
+          winnerRunId: report.winnerRunId,
+          winnerScore: report.winnerScore,
+          candidateCount: report.candidateCount,
+          totalTournamentCostUsd: report.totalTournamentCostUsd,
+          candidates: report.candidates.map((c) => ({
+            label: c.label,
+            runId: c.runId,
+            score: c.score,
+            breakdown: c.breakdown,
+            costUsd: c.costUsd,
+            diffLines: c.diffLines,
+            testsPassed: c.testsPassed,
+            verifierPassed: c.verifierPassed,
+          })),
+        });
+        return;
+      }
+
       // v5 AES-256-GCM Write-Only Encrypted Secret Vault API
       if (method === "GET" && url.pathname === "/v1/vault/secrets") {
         let tenantFilter: string | undefined;
@@ -697,24 +777,27 @@ export async function startControlPlaneServer(
         return;
       }
 
-      // v7 Sovereign AegisLM Model Status & Direct Chat Endpoint
+      // v7 Sovereign AegisLM Model Status, Knowledge Database & Grounded Chat Endpoints
       if (method === "GET" && url.pathname === "/v1/model/status") {
         const microMetricsPath = join(options.runsBaseDir, "aegislm-micro", "training_metrics.json");
         const datasetManifestPath = join(options.runsBaseDir, "aegislm-dataset", "dataset_manifest.json");
-        const aegisLmUrl = process.env.AEGISLM_BASE_URL?.replace(/\/$/, "") ?? null;
+        const aegisLmUrl = (process.env.AEGISLM_BASE_URL ?? "http://127.0.0.1:8080").replace(/\/$/, "");
         let liveServer: Record<string, unknown> | null = null;
-        if (aegisLmUrl) {
-          try {
-            const probe = await fetch(`${aegisLmUrl}/health`, { signal: AbortSignal.timeout(2000) });
-            if (probe.ok) liveServer = (await probe.json()) as Record<string, unknown>;
-          } catch {
-            liveServer = { status: "unreachable", url: aegisLmUrl };
+        try {
+          const probe = await fetch(`${aegisLmUrl}/health`, { signal: AbortSignal.timeout(1200) });
+          if (probe.ok) {
+            const parsed = (await probe.json().catch(() => ({ status: "ok" }))) as Record<string, unknown>;
+            liveServer = { status: "ok", url: aegisLmUrl, model: "Qwen2.5-3B-Instruct", ...parsed };
           }
+        } catch {
+          liveServer = process.env.AEGISLM_BASE_URL ? { status: "unreachable", url: aegisLmUrl } : null;
         }
         respondJson(200, {
           provider: "aegislm",
+          strictDatabaseOnly: true,
           configuredBaseUrl: aegisLmUrl,
           liveServer,
+          database: aegisLm.getStats(),
           microCheckpoint: existsSync(microMetricsPath)
             ? JSON.parse(readFileSync(microMetricsPath, "utf8"))
             : null,
@@ -726,47 +809,203 @@ export async function startControlPlaneServer(
         return;
       }
 
-      if (method === "POST" && url.pathname === "/v1/model/chat") {
+      if (method === "GET" && url.pathname === "/v1/model/knowledge") {
+        respondJson(200, {
+          strictDatabaseOnly: true,
+          stats: aegisLm.getStats(),
+          entries: aegisLm.listEntries(),
+        });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/v1/model/knowledge") {
+        const body = await readJsonBody(req);
+        const title = typeof body.title === "string" ? body.title.trim() : "";
+        const question = typeof body.question === "string" ? body.question.trim() : title;
+        const answer = typeof body.answer === "string" ? body.answer.trim() : "";
+        const category = typeof body.category === "string" ? body.category.trim() : "Custom Knowledge";
+        if (!title || !answer) {
+          throw new HttpError(400, "title and answer are required to teach AegisLM");
+        }
+        const entry = aegisLm.teach({ title, question, answer, category });
+        respondJson(201, { taught: true, entry, stats: aegisLm.getStats() });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/v1/model/chat/stream") {
         const body = await readJsonBody(req);
         const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
         const messages = Array.isArray(body.messages)
-          ? body.messages
+          ? (body.messages as Array<{ role: string; content: string }>)
           : prompt
             ? [{ role: "user", content: prompt }]
             : [];
         if (messages.length === 0) {
           throw new HttpError(400, "Provide either `prompt` or non-empty `messages` array");
         }
+        const lastUserMsg =
+          [...messages].reverse().find((m) => m.role === "user")?.content ?? prompt;
+        const history = messages.slice(0, -1);
+
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Request-Id": requestId,
+        });
+
         const targetBase = (
           typeof body.baseUrl === "string" && body.baseUrl.startsWith("http://127.0.0.1:")
             ? body.baseUrl
-            : process.env.AEGISLM_BASE_URL ?? "http://127.0.0.1:8000"
+            : process.env.AEGISLM_BASE_URL ?? "http://127.0.0.1:8080"
         ).replace(/\/$/, "");
+
+        const startedStream = Date.now();
+        let streamedFromNeural = false;
+
+        // Try streaming directly from live local llama-server (Qwen2.5-3B-Instruct)
         try {
-          const upstream = await fetch(`${targetBase}/v1/chat/completions`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              model: typeof body.model === "string" ? body.model : "aegislm",
-              messages,
-              max_tokens: typeof body.maxTokens === "number" ? body.maxTokens : 256,
-              temperature: typeof body.temperature === "number" ? body.temperature : 0.4,
-            }),
-            signal: AbortSignal.timeout(30_000),
-          });
-          if (!upstream.ok) {
-            throw new HttpError(502, `AegisLM server error (${upstream.status}): ${await upstream.text()}`);
+          const probe = await fetch(`${targetBase}/health`, { signal: AbortSignal.timeout(1200) });
+          if (probe.ok) {
+            const { messages: neuralMsgs } = aegisLm.buildNeuralMessages(String(lastUserMsg ?? ""), history);
+            const upstream = await fetch(`${targetBase}/v1/chat/completions`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                model: "qwen2.5-3b-instruct",
+                messages: neuralMsgs,
+                stream: true,
+                max_tokens: typeof body.maxTokens === "number" ? body.maxTokens : 768,
+                temperature: typeof body.temperature === "number" ? body.temperature : 0.65,
+              }),
+              signal: AbortSignal.timeout(120_000),
+            });
+
+            if (upstream.ok && upstream.body) {
+              streamedFromNeural = true;
+              const reader = upstream.body.getReader();
+              const decoder = new TextDecoder();
+              let buf = "";
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buf += decoder.decode(value, { stream: true });
+                const lines = buf.split(/\r?\n/);
+                buf = lines.pop() ?? "";
+                for (const line of lines) {
+                  const trimmed = line.trim();
+                  if (!trimmed.startsWith("data:")) continue;
+                  const payload = trimmed.slice(5).trim();
+                  if (!payload || payload === "[DONE]") continue;
+                  try {
+                    const chunk = JSON.parse(payload) as {
+                      choices?: Array<{ delta?: { content?: string } }>;
+                    };
+                    const delta = chunk.choices?.[0]?.delta?.content;
+                    if (delta && !res.writableEnded) {
+                      res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+                    }
+                  } catch {
+                    // ignore partial SSE JSON
+                  }
+                }
+              }
+              if (!res.writableEnded) {
+                res.write(
+                  `data: ${JSON.stringify({
+                    done: true,
+                    model: "Aegis 3B (Qwen2.5-3B Local)",
+                    latencyMs: Date.now() - startedStream,
+                  })}\n\n`,
+                );
+                res.end();
+              }
+              return;
+            }
           }
-          const data = await upstream.json();
-          sendJson(res, 200, data);
-          return;
-        } catch (err) {
-          if (err instanceof HttpError) throw err;
-          throw new HttpError(
-            503,
-            `AegisLM local model server is not running at ${targetBase}. Start it with: python model-training/serve_aegislm.py --port 8000`,
-          );
+        } catch {
+          // fall back gracefully below if local neural server is not yet started
         }
+
+        if (!streamedFromNeural) {
+          const result = await aegisLm.answerQuestion({
+            question: String(lastUserMsg ?? ""),
+            history,
+            upstreamModelUrl: null,
+          });
+          // Smooth word-chunk fallback stream
+          const chunks = result.answer.match(/\S+\s*/g) ?? [result.answer];
+          for (const ch of chunks) {
+            if (res.writableEnded) break;
+            res.write(`data: ${JSON.stringify({ delta: ch })}\n\n`);
+          }
+          if (!res.writableEnded) {
+            res.write(
+              `data: ${JSON.stringify({
+                done: true,
+                model: "Aegis (Offline Fallback)",
+                latencyMs: Date.now() - startedStream,
+              })}\n\n`,
+            );
+            res.end();
+          }
+        }
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/v1/model/chat") {
+        const body = await readJsonBody(req);
+        const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+        const messages = Array.isArray(body.messages)
+          ? (body.messages as Array<{ role: string; content: string }>)
+          : prompt
+            ? [{ role: "user", content: prompt }]
+            : [];
+        if (messages.length === 0) {
+          throw new HttpError(400, "Provide either `prompt` or non-empty `messages` array");
+        }
+        const lastUserMsg =
+          [...messages].reverse().find((m) => m.role === "user")?.content ?? prompt;
+        const history = messages.slice(0, -1);
+        const targetBase =
+          typeof body.baseUrl === "string" && body.baseUrl.startsWith("http://127.0.0.1:")
+            ? body.baseUrl
+            : process.env.AEGISLM_BASE_URL ?? null;
+
+        const result = await aegisLm.answerQuestion({
+          question: String(lastUserMsg ?? ""),
+          history,
+          upstreamModelUrl: targetBase,
+          temperature: typeof body.temperature === "number" ? body.temperature : 0.25,
+          maxTokens: typeof body.maxTokens === "number" ? body.maxTokens : 384,
+        });
+
+        sendJson(res, 200, {
+          id: `chatcmpl-${randomUUID().slice(0, 12)}`,
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: result.model,
+          mode: result.mode,
+          grounded: result.grounded,
+          strictDatabaseOnly: result.strictDatabaseOnly,
+          confidencePct: result.confidencePct,
+          citations: result.citations,
+          databaseStats: result.databaseStats,
+          latencyMs: result.latencyMs,
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: result.answer },
+              finish_reason: "stop",
+            },
+          ],
+          usage: {
+            prompt_tokens: result.usage.promptTokens,
+            completion_tokens: result.usage.completionTokens,
+            total_tokens: result.usage.totalTokens,
+          },
+        });
+        return;
       }
 
       // 4. v3 Emergency Fleet Kill-Switch & Status

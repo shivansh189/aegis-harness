@@ -2,8 +2,11 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AegisClient } from "../sdk/aegis-client.ts";
+import { buildPageRankRepoMap } from "./aci/repo-map.ts";
 import { runBenchmarkRace, runMultiRepoEvalSuite } from "./benchmark.ts";
 import { DEFAULT_ENTERPRISE_POLICY, executeBlueprintRun } from "./blueprint.ts";
+import { initRepoConfig } from "./config.ts";
+import { executeBestOfNTournament } from "./orchestration/best-of-n.ts";
 import { detectAvailableProvider } from "./router.ts";
 import { scanRepository } from "./scanner.ts";
 import {
@@ -24,6 +27,56 @@ const RUNS_BASE_DIR = process.env.AEGIS_RUNS_DIR
 async function main(): Promise<void> {
   const cmd = process.argv[2] ?? "eval";
   const provider = detectAvailableProvider();
+
+  if (cmd === "init") {
+    const target = process.argv[3] ? resolve(PROJECT_ROOT, process.argv[3]) : DEFAULT_SAMPLE_REPO;
+    const res = initRepoConfig(target, process.argv.includes("--force"));
+    console.log(`\n=== AegisHarness Repo Config Initializer ===`);
+    console.log(`Status : ${res.created ? "CREATED" : "EXISTING"} -> ${res.path}`);
+    console.log(JSON.stringify(res.config, null, 2));
+    return;
+  }
+
+  if (cmd === "map") {
+    const target = process.argv[3] ? resolve(PROJECT_ROOT, process.argv[3]) : PROJECT_ROOT;
+    const hint = process.argv[4] ?? "";
+    const map = buildPageRankRepoMap({ repoPath: target, taskHint: hint, tokenBudget: 900 });
+    console.log(`\n=== AegisHarness v8 Personalized PageRank RepoMap ($0 LLM cost) ===`);
+    console.log(`Indexed: ${map.totalFilesIndexed} files | ${map.totalSymbols} symbols | ~${map.estimatedTokens} tokens\n`);
+    console.log(map.renderedMap + "\n");
+    return;
+  }
+
+  if (cmd === "best-of-n") {
+    const target = process.argv[3] ? resolve(PROJECT_ROOT, process.argv[3]) : DEFAULT_SAMPLE_REPO;
+    console.log(`\n=== AegisHarness v8 Parallel Best-of-N Tournament (provider: ${provider}) ===\n`);
+    const report = await executeBestOfNTournament({
+      baseConfig: {
+        task: "Ticket FIN-402: Fix src/billing.js discount/tax ordering and harden edge cases.",
+        repoPath: target,
+        policy: DEFAULT_ENTERPRISE_POLICY,
+        mode: "aegis",
+        provider,
+        testCommand: "node --test",
+        enableMcp: true,
+        enableSwarm: true,
+      },
+      runsBaseDir: RUNS_BASE_DIR,
+    });
+    console.table(
+      report.candidates.map((c) => ({
+        Strategy: c.label,
+        RunId: c.runId,
+        Score: `${c.score}/100`,
+        Tests: c.testsPassed ? "PASS" : "FAIL",
+        Verifier: c.verifierPassed ? "OK" : "FAIL",
+        DiffLines: c.diffLines,
+        CostUsd: `$${c.costUsd.toFixed(5)}`,
+      })),
+    );
+    console.log(`Winner: ${report.winnerLabel} (${report.winnerRunId}) — Score ${report.winnerScore}/100 | Total Tournament Cost: $${report.totalTournamentCostUsd.toFixed(5)}\n`);
+    return;
+  }
 
   if (cmd === "train") {
     const epochsArg = Number.parseInt(process.argv[3] ?? "2", 10) || 2;
