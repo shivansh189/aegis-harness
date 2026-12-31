@@ -891,6 +891,27 @@ export async function startControlPlaneServer(
           }
         }
 
+        // 1b. Zero-hallucination instant deterministic fast-path (exact calendar math, unit/math calc, verbatim Code ACI reads)
+        if (harnessCtx.deterministicAnswer) {
+          const chunks = harnessCtx.deterministicAnswer.match(/\S+\s*|\n/g) ?? [harnessCtx.deterministicAnswer];
+          for (const ch of chunks) {
+            if (res.writableEnded) break;
+            res.write(`data: ${JSON.stringify({ delta: ch })}\n\n`);
+          }
+          if (!res.writableEnded) {
+            res.write(
+              `data: ${JSON.stringify({
+                done: true,
+                model: "Aegis 3B · Verified Tool",
+                toolsUsed: harnessCtx.toolSteps.length,
+                latencyMs: Date.now() - startedStream,
+              })}\n\n`,
+            );
+            res.end();
+          }
+          return;
+        }
+
         // 2. Stream directly from live local llama-server (Qwen2.5-3B-Instruct) grounded with live harness tool outputs
         try {
           const probe = await fetch(`${targetBase}/health`, { signal: AbortSignal.timeout(1200) });
