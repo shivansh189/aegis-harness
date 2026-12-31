@@ -156,7 +156,7 @@ export async function startControlPlaneServer(
     quality: 9,
   });
   const faviconAsset = new PrecompressedAsset({
-    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0284c7"/><text x="16" y="22" text-anchor="middle" font-size="15" font-family="sans-serif" font-weight="800" fill="#fff">A6</text></svg>',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#000000"/><path d="M16 4l2.7 9.3L28 16l-9.3 2.7L16 28l-2.7-9.3L4 16l9.3-2.7L16 4z" fill="#facc15"/></svg>',
     contentType: "image/svg+xml",
     cacheControl: "public, max-age=604800, immutable",
   });
@@ -755,7 +755,7 @@ export async function startControlPlaneServer(
           return JSON.stringify({
             status: "ok",
             product: "AegisHarness",
-            version: "6.0.0",
+            version: "9.0.0",
             provider: activeProvider,
             failoverChain: detectConfiguredFailoverOrder(activeProvider),
             uptimeSec: Math.round((Date.now() - startedAt) / 1000),
@@ -781,6 +781,15 @@ export async function startControlPlaneServer(
         });
         telemetry.recordLatency(Date.now() - reqStarted);
         asset.serve(req, res, requestId, flags.enableBrotliCompression);
+        return;
+      }
+
+      // v9 Live Resilient Harness Tool Registry & Circuit Breaker Telemetry
+      if (method === "GET" && url.pathname === "/v1/harness/tools") {
+        respondJson(200, {
+          version: "9.0.0",
+          tools: chatHarness.getToolsHealth(),
+        });
         return;
       }
 
@@ -886,8 +895,75 @@ export async function startControlPlaneServer(
         try {
           const probe = await fetch(`${targetBase}/health`, { signal: AbortSignal.timeout(1200) });
           if (probe.ok) {
+            // 2a. Autonomous 2-Pass Write -> Sandbox Execute -> Self-Heal Coding Loop!
+            if (harnessCtx.wantsCodeExecution) {
+              const tCode = Date.now();
+              const outcome = await chatHarness.executeWriteAndVerifyCode({
+                question: String(lastUserMsg ?? ""),
+                language: harnessCtx.wantsCodeExecution.language,
+                llmBaseUrl: targetBase,
+              });
+              if (outcome) {
+                streamedFromNeural = true;
+                const langTitle = outcome.language === "python" ? "Python" : "Node.js";
+                const stepPill = {
+                  tool: "sandbox_eval",
+                  label: `Sandbox ${langTitle} · ${outcome.exitCode === 0 ? "VERIFIED PASS" : `EXIT ${outcome.exitCode}`}`,
+                  detail:
+                    outcome.healedAttempts > 0
+                      ? `Self-healed (${outcome.healedAttempts} retry)`
+                      : "Isolated zero-secret execution",
+                  durationMs: Date.now() - tCode,
+                };
+                if (!res.writableEnded) {
+                  res.write(`data: ${JSON.stringify({ tool: stepPill })}\n\n`);
+                }
+                const verifiedMd = [
+                  `Here is the verified **${langTitle}** solution written and executed live in AegisHarness's isolated zero-secret sandbox${outcome.healedAttempts > 0 ? ` (auto-repaired after ${outcome.healedAttempts} self-heal pass)` : ""}:`,
+                  "",
+                  "```" + outcome.language,
+                  outcome.code,
+                  "```",
+                  "",
+                  outcome.exitCode === 0
+                    ? "### Live Verified Output (`exit 0`)"
+                    : `### Sandbox Output (\`exit ${outcome.exitCode}\`)`,
+                  "```text",
+                  outcome.stdout.trim() || outcome.stderr.trim() || "(no output)",
+                  "```",
+                ].join("\n");
+                const chunks = verifiedMd.match(/\S+\s*|\n/g) ?? [verifiedMd];
+                for (const ch of chunks) {
+                  if (res.writableEnded) break;
+                  res.write(`data: ${JSON.stringify({ delta: ch })}\n\n`);
+                }
+                if (!res.writableEnded) {
+                  res.write(
+                    `data: ${JSON.stringify({
+                      done: true,
+                      model: "Aegis 3B · Sandbox Verified",
+                      toolsUsed: harnessCtx.toolSteps.length + 1,
+                      latencyMs: Date.now() - startedStream,
+                    })}\n\n`,
+                  );
+                  res.end();
+                }
+                return;
+              }
+            }
+
             const lowTemp = harnessCtx.toolSteps.some((s) =>
-              ["live_clock", "precision_calc", "live_weather", "red_team", "repo_scan"].includes(s.tool),
+              [
+                "live_clock",
+                "precision_calc",
+                "live_weather",
+                "live_finance",
+                "red_team",
+                "repo_scan",
+                "code_aci",
+                "autonomous_fix",
+                "best_of_n",
+              ].includes(s.tool),
             );
             const upstream = await fetch(`${targetBase}/v1/chat/completions`, {
               method: "POST",

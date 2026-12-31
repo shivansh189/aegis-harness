@@ -107,6 +107,9 @@ class AegisClient:
     def health(self) -> Dict[str, Any]:
         return self._request_json("GET", "/v1/health")
 
+    def get_tools_health(self) -> Dict[str, Any]:
+        return self._request_json("GET", "/v1/harness/tools")
+
     def create_tenant(
         self,
         tenant_id: str,

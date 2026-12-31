@@ -213,6 +213,7 @@ export function renderDashboardHtml(): string {
       width: calc(100% - 40px); max-width: 740px; z-index: 15;
     }
     .prompt-capsule {
+      position: relative;
       width: 100%; border-radius: 28px;
       background: var(--capsule);
       border: 1px solid rgba(255, 255, 255, 0.11);
@@ -221,6 +222,29 @@ export function renderDashboardHtml(): string {
       transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
       text-align: left;
     }
+    .tools-popover {
+      display: none; position: absolute; left: 0; bottom: calc(100% + 10px);
+      width: min(370px, 88vw); max-height: 360px; overflow-y: auto;
+      background: #0c0c10; border: 1px solid var(--border-gold);
+      border-radius: 18px; padding: 10px; z-index: 40;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.92), 0 0 28px rgba(250, 204, 21, 0.12);
+    }
+    .tools-popover.open { display: block; }
+    .tools-pop-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 8px 8px; border-bottom: 1px solid var(--border); margin-bottom: 6px;
+      font-size: 11.5px; font-weight: 600; color: var(--gold-soft);
+    }
+    .tool-row-btn {
+      width: 100%; text-align: left; padding: 8px 10px; border-radius: 11px; border: none;
+      background: transparent; color: var(--text-soft); cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 12.5px; transition: background 0.14s ease, color 0.14s ease;
+    }
+    .tool-row-btn:hover { background: var(--gold-dim); color: var(--gold-soft); }
+    .tool-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+    .tool-dot.open { background: var(--red); }
+    .tool-dot.half_open { background: var(--gold); }
     .prompt-capsule:focus-within {
       background: var(--capsule-focus);
       border-color: var(--border-gold);
@@ -512,10 +536,17 @@ export function renderDashboardHtml(): string {
 
             <div id="capsuleDock" class="capsule-dock">
               <form id="chatForm" class="prompt-capsule">
+                <div id="toolsPopover" class="tools-popover" role="dialog" aria-label="Live Harness Tools">
+                  <div class="tools-pop-head">
+                    <span>⚡ Live Harness Tools</span>
+                    <button type="button" class="copy-btn" onclick="closeToolsPopover();switchView('knowledge')">+ Knowledge</button>
+                  </div>
+                  <div id="toolsPopoverList" style="display:flex;flex-direction:column;gap:2px;"></div>
+                </div>
                 <input id="chatInput" aria-label="Ask Aegis" type="text" placeholder="Ask Aegis anything..." autocomplete="off" />
                 <div class="capsule-footer">
                   <div class="capsule-left">
-                    <button type="button" class="cap-tool-btn" onclick="switchView('knowledge')" title="Add custom knowledge">
+                    <button id="toolsMenuBtn" type="button" class="cap-tool-btn" aria-label="Open live harness tools" title="Live Harness Tools">
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
                     </button>
                     <button type="button" class="cap-tool-btn" onclick="switchView('fleet')">Harness Ops</button>
@@ -531,16 +562,16 @@ export function renderDashboardHtml(): string {
               </form>
 
               <div id="heroChips" class="chip-row">
-                <button class="suggest-chip" type="button" onclick="askPreset('How does AegisHarness work end-to-end?')">
-                  <span class="suggest-dot"></span>How Aegis works
+                <button class="suggest-chip" type="button" onclick="askPreset('Write and run python to print first 8 fibonacci numbers')">
+                  <span class="suggest-dot"></span>Run Python code
                 </button>
-                <button class="suggest-chip" type="button" onclick="askPreset('Write a clean Python function to check if a number is prime with unit tests')">
-                  <span class="suggest-dot"></span>Write Python code
+                <button class="suggest-chip" type="button" onclick="askPreset('500 USD to INR')">
+                  <span class="suggest-dot"></span>Live FX rate
                 </button>
-                <button class="suggest-chip" type="button" onclick="askPreset('Explain how HTTPS and TLS handshakes work simply')">
-                  <span class="suggest-dot"></span>Explain a concept
+                <button class="suggest-chip" type="button" onclick="askPreset('Fix billing bug in sample-repo')">
+                  <span class="suggest-dot"></span>Fix repo bug
                 </button>
-                <button class="suggest-chip" type="button" onclick="askPreset('How does AegisHarness keep API keys and sandboxes zero-trust secure?')">
+                <button class="suggest-chip" type="button" onclick="askPreset('Run red-team security gauntlet')">
                   <span class="suggest-dot"></span>Security audit
                 </button>
               </div>
@@ -586,10 +617,15 @@ export function renderDashboardHtml(): string {
               <div id="fleetTableWrap" style="font-size:12.5px;color:var(--muted);">No jobs yet. Trigger a GitHub webhook or enqueue via SDK.</div>
             </div>
             <div class="card">
-              <h3>B2B Tenant Billing <span id="tenantCount" class="pill gold">1 Tenant</span></h3>
-              <div id="newKeyBanner" style="margin-bottom:8px;"></div>
-              <div id="billingTableWrap" style="font-size:12.5px;color:var(--muted);">Loading...</div>
+              <h3>Maker-Checker Approval Queue <span id="approvalsPill" class="pill gold">0 Pending</span></h3>
+              <div id="approvalsTableWrap" style="font-size:12.5px;color:var(--muted);">No pending human approvals. Runs touching protected files pause here for Maker-Checker sign-off.</div>
             </div>
+          </div>
+
+          <div class="card">
+            <h3>B2B Tenant Billing <span id="tenantCount" class="pill gold">1 Tenant</span></h3>
+            <div id="newKeyBanner" style="margin-bottom:8px;"></div>
+            <div id="billingTableWrap" style="font-size:12.5px;color:var(--muted);">Loading...</div>
           </div>
 
           <div class="card">
@@ -1119,9 +1155,47 @@ export function renderDashboardHtml(): string {
     }
 
     function askPreset(q) {
+      closeToolsPopover();
       document.getElementById('chatInput').value = '';
       sendChatQuestion(q);
     }
+
+    // Live Harness Tools Inspector Popover (+)
+    const TOOL_SAMPLES = {
+      live_clock: 'What day of the week is Jan 1 2027?',
+      precision_calc: 'Convert 100 km to miles',
+      live_weather: 'Mumbai weather',
+      live_finance: '500 USD to INR',
+      live_web_search: 'Who is the Prime Minister of India?',
+      sandbox_eval: 'Write and run python to print first 8 fibonacci numbers',
+      code_aci: 'Read src/router.ts',
+      red_team: 'Run red-team security gauntlet',
+      autonomous_fix: 'Fix billing bug in sample-repo',
+    };
+    const toolsPopover = document.getElementById('toolsPopover');
+    function closeToolsPopover() { toolsPopover.classList.remove('open'); }
+    async function toggleToolsPopover() {
+      if (toolsPopover.classList.contains('open')) { closeToolsPopover(); return; }
+      toolsPopover.classList.add('open');
+      try {
+        const data = await apiJson('/v1/harness/tools');
+        const list = document.getElementById('toolsPopoverList');
+        list.innerHTML = (data.tools || []).map(t => {
+          const sample = TOOL_SAMPLES[t.id] || t.name;
+          return '<button type="button" class="tool-row-btn" onclick="askPreset(' + JSON.stringify(sample).replace(/"/g, '&quot;') + ')">' +
+            '<span style="display:flex;align-items:center;gap:8px;min-width:0;"><span class="tool-dot ' + escapeHtml(t.circuitState) + '"></span>' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>' + escapeHtml(t.name) + '</strong></span></span>' +
+            '<span class="mono" style="font-size:10.5px;color:var(--muted);flex-shrink:0;">' + (t.calls > 0 ? t.calls + 'x' : 'Ready') + '</span></button>';
+        }).join('');
+      } catch {}
+    }
+    document.getElementById('toolsMenuBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleToolsPopover(); });
+    document.addEventListener('click', (e) => {
+      if (toolsPopover.classList.contains('open') && !toolsPopover.contains(e.target) && e.target.id !== 'toolsMenuBtn') {
+        closeToolsPopover();
+      }
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeToolsPopover(); });
     document.getElementById('chatForm').addEventListener('submit', (e) => {
       e.preventDefault();
       if (activeStreamController) {
@@ -1168,9 +1242,9 @@ export function renderDashboardHtml(): string {
 
     // === 5. Harness Ops & Security Lab ===
     async function refreshAll() {
-      const [health, fleetData, billing, vaultData, modelStatus] = await Promise.all([
+      const [health, fleetData, billing, vaultData, modelStatus, approvalsData] = await Promise.all([
         apiJson('/v1/health'), apiJson('/v1/fleet/status'), apiJson('/v1/billing/usage'),
-        apiJson('/v1/vault/secrets'), apiJson('/v1/model/status')
+        apiJson('/v1/vault/secrets'), apiJson('/v1/model/status'), apiJson('/v1/approvals')
       ]);
       const neuralLive = Boolean(modelStatus && modelStatus.liveServer && modelStatus.liveServer.status === 'ok');
       document.getElementById('topModelText').textContent = neuralLive ? 'Aegis 3B · Local' : 'Aegis';
@@ -1181,9 +1255,35 @@ export function renderDashboardHtml(): string {
       if (health.flags) renderFlags(health.flags);
       renderVault(vaultData);
       renderFleet(fleetData);
+      renderApprovals(approvalsData);
       renderBilling(billing);
       if (health.lastRedTeam) renderRedTeam(health.lastRedTeam);
       if (health.lastEval) renderEval(health.lastEval);
+    }
+
+    function renderApprovals(data) {
+      const tickets = (data && data.tickets) || [];
+      const pending = tickets.filter(t => t.status === 'pending');
+      document.getElementById('approvalsPill').textContent = pending.length + ' Pending';
+      if (tickets.length === 0) return;
+      document.getElementById('approvalsTableWrap').innerHTML =
+        '<table><thead><tr><th>Ticket</th><th>Status</th><th>Action</th></tr></thead><tbody>' +
+        tickets.slice(0, 5).map(t =>
+          '<tr><td class="mono">' + escapeHtml(t.ticketId) + '</td><td><span class="pill ' +
+          (t.status === 'approved' ? 'green' : t.status === 'denied' ? 'red' : 'gold') + '">' + escapeHtml(t.status) + '</span></td><td>' +
+          (t.status === 'pending'
+            ? '<button type="button" class="subtle-btn gold" style="height:24px;font-size:10.5px" onclick="decideApproval(\\'' + escapeHtml(t.ticketId) + '\\', \\'approved\\')">Approve</button>'
+            : escapeHtml(t.resolvedBy || '—')) +
+          '</td></tr>'
+        ).join('') + '</tbody></table>';
+    }
+    async function decideApproval(ticketId, decision) {
+      await apiJson('/v1/approvals/' + encodeURIComponent(ticketId) + '/decision', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, resolvedBy: 'operator@aegis' })
+      });
+      toast('Approval ' + decision, 'success');
+      await refreshAll();
     }
 
     function renderFlags(flags) {

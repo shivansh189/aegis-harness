@@ -1,6 +1,6 @@
 {
   "name": "aegis-harness",
-  "version": "6.0.0",
+  "version": "9.0.0",
   "type": "module",
   "description": "AegisHarness v5: Zero-Dependency Enterprise AI Agent Platform with Cross-Provider Failover HA, AES-256-GCM Write-Only Secret Vault, Admin RBAC, Ed25519 Offline CI Attestation Gate, Live Judge Attack Sandbox, Python+TypeScript SDKs, UCB1 Bandit Optimizer, Parallel Swarm, Blind-Credential Proxy, MCP RBAC Gateway, and Time-Travel Forking.",
   "scripts": {

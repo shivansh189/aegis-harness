@@ -7,6 +7,7 @@ import type { FleetStatus } from "../src/queue.ts";
 import type { RepoScanReport } from "../src/scanner.ts";
 import type { AttestationVerifyResult, SignedAttestationBundle } from "../src/security/attestation.ts";
 import type { VaultSecretMetadata } from "../src/security/vault.ts";
+import type { ToolTelemetryEntry } from "../src/tools/tool-registry.ts";
 import type {
   ApprovalTicket,
   FleetJob,
@@ -57,6 +58,10 @@ export class AegisClient {
 
   async health(): Promise<Record<string, unknown>> {
     return this.requestJson("GET", "/v1/health");
+  }
+
+  async getToolsHealth(): Promise<{ version: string; tools: ToolTelemetryEntry[] }> {
+    return this.requestJson("GET", "/v1/harness/tools");
   }
 
   async createTenant(input: {

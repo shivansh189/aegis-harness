@@ -73,7 +73,10 @@ class TestPythonAegisSdk(unittest.TestCase):
     def test_full_v5_python_sdk_workflow(self) -> None:
         admin = AegisClient(self.base_url)
         health = admin.health()
-        self.assertEqual(health["version"], "6.0.0")
+        self.assertEqual(health["version"], "9.0.0")
+        tools = admin.get_tools_health()
+        self.assertEqual(tools["version"], "9.0.0")
+        self.assertEqual(len(tools["tools"]), 9)
 
         # 1. Provision B2B Tenant + Store Secret in AES-256-GCM Write-Only Vault
         created = admin.create_tenant("py-enterprise", "Python AI Labs", plan="enterprise")
