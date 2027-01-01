@@ -2,6 +2,8 @@
 
 **The Zero-Trust, Research-Grade Operating System for AI Agents**
 
+[![Release](https://img.shields.io/github/v/release/shivansh189/aegis-harness?color=facc15&label=Release)](https://github.com/shivansh189/aegis-harness/releases)
+[![CI](https://github.com/shivansh189/aegis-harness/actions/workflows/aegis-verify.yml/badge.svg)](https://github.com/shivansh189/aegis-harness/actions/workflows/aegis-verify.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-facc15.svg)](LICENSE)
 [![Runtime Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-4ade80.svg)](package.json)
 [![Tests](https://img.shields.io/badge/Tests-35%2F35%20Node%20%2B%20Python%20SDK-4ade80.svg)](tests/harness.test.ts)
@@ -133,6 +135,16 @@ npm run eval
 
 # 6. Launch the Control Plane & Pure-Black Dashboard at http://127.0.0.1:4310
 npm run serve
+```
+
+### Pull Published Container or npm Package (GitHub Packages)
+
+```bash
+# Run the published GHCR container directly (no clone needed!)
+docker run --rm -p 4310:4310 ghcr.io/shivansh189/aegis-harness:latest
+
+# Or install the TypeScript SDK package from GitHub Packages
+npm install @shivansh189/aegis-harness --registry=https://npm.pkg.github.com
 ```
 
 ### Optional: Enable Local `$0` Neural LLM (`Qwen2.5-3B-Instruct`)

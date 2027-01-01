@@ -1,0 +1,70 @@
+name: Publish GitHub Packages (npm + GHCR) & Release Assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v10.0.0)"
+        required: false
+        default: "v10.0.0"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  publish-npm-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 with GitHub Packages Registry
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@shivansh189"
+
+      - name: Pack Release Tarball & SHA-256 Checksum
+        id: pack
+        run: |
+          TARBALL=$(npm pack --silent | tail -n 1)
+          sha256sum "$TARBALL" > SHA256SUMS.txt
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          ls -lh "$TARBALL" SHA256SUMS.txt
+
+      - name: Publish @shivansh189/aegis-harness to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm publish --access public || echo "Version already published on GitHub Packages"
+
+      - name: Attach Tarball & SHA256SUMS.txt to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag || 'v10.0.0' }}"
+          gh release upload "$TAG" "${{ steps.pack.outputs.tarball }}" SHA256SUMS.txt --clobber
+
+  publish-docker-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push ghcr.io/shivansh189/aegis-harness Container Package
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag || 'v10.0.0' }}"
+          VER="${TAG#v}"
+          docker build -t "ghcr.io/shivansh189/aegis-harness:${VER}" -t "ghcr.io/shivansh189/aegis-harness:latest" .
+          docker push "ghcr.io/shivansh189/aegis-harness:${VER}"
+          docker push "ghcr.io/shivansh189/aegis-harness:latest"

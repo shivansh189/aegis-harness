@@ -1,0 +1,15 @@
+.git
+.github
+.githooks
+.aegis-runs
+node_modules
+__pycache__
+*.pyc
+*.gguf
+*.bin
+*.npz
+*.key
+*.pem
+*.log
+.env
+.env.*

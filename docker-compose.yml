@@ -1,19 +1,22 @@
 services:
   aegis-control-plane:
+    image: ghcr.io/shivansh189/aegis-harness:latest
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: aegis-harness-v3
+    container_name: aegis-harness-v10
     ports:
       - "4310:4310"
     environment:
       - PORT=4310
+      - AEGIS_SANDBOX_BACKEND=worktree
       # Optional live model providers (uncomment whichever you want to use):
+      # - AEGISLM_BASE_URL=http://host.docker.internal:8080
+      # - OLLAMA_BASE_URL=http://host.docker.internal:11434
       # - GEMINI_API_KEY=${GEMINI_API_KEY}
       # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       # - OPENAI_API_KEY=${OPENAI_API_KEY}
       # - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
-      # - OLLAMA_BASE_URL=http://host.docker.internal:11434
       # Optional GitHub webhook HMAC verification secret:
       # - AEGIS_GITHUB_WEBHOOK_SECRET=${AEGIS_GITHUB_WEBHOOK_SECRET}
     volumes:
