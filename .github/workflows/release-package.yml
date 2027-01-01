@@ -13,6 +13,8 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write
+  attestations: write
 
 jobs:
   publish-npm-package:
@@ -50,9 +52,15 @@ jobs:
 
   publish-docker-package:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry (GHCR)
         uses: docker/login-action@v3
@@ -61,10 +69,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and Push ghcr.io/shivansh189/aegis-harness Container Package
+      - name: Resolve Version Tag
+        id: meta
         run: |
           TAG="${{ github.event.release.tag_name || inputs.tag || 'v10.0.0' }}"
-          VER="${TAG#v}"
-          docker build -t "ghcr.io/shivansh189/aegis-harness:${VER}" -t "ghcr.io/shivansh189/aegis-harness:latest" .
-          docker push "ghcr.io/shivansh189/aegis-harness:${VER}"
-          docker push "ghcr.io/shivansh189/aegis-harness:latest"
+          echo "ver=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and Push ghcr.io/shivansh189/aegis-harness Container Package
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ghcr.io/shivansh189/aegis-harness:${{ steps.meta.outputs.ver }}
+            ghcr.io/shivansh189/aegis-harness:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/shivansh189/aegis-harness
+            org.opencontainers.image.licenses=MIT
