@@ -1,20 +1,50 @@
-name: AegisHarness Cryptographic Attestation Gate
+name: AegisHarness CI & Cryptographic Attestation Gate
 
 on:
+  push:
+    branches: [main, master]
   pull_request:
     types: [opened, synchronize, reopened]
 
 jobs:
+  test-suite-v1-to-v10:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure Git Identity for Sandbox Worktrees
+        run: |
+          git config --global user.name "AegisHarness CI"
+          git config --global user.email "ci@aegisharness.local"
+
+      - name: Run Full v1-v10 Node.js Regression Suite (35 Tests)
+        run: npm test
+
+      - name: Run Zero-Dependency Python 3 SDK Integration Suite
+        run: npm run test:python
+
   verify-aegis-attestation:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22+
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Verify Ed25519 Attestation Bundle Offline
         run: |
@@ -27,15 +57,15 @@ jobs:
   enterprise-sre-and-appsec-gates:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Full History (for Gitleaks)
+      - name: Checkout Full History (for Secret Audit)
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 22+
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Run Gitleaks + Built-In Secret & Git-History Audit
         run: node scripts/audit-secrets.ts

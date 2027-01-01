@@ -1,8 +1,28 @@
 {
   "name": "aegis-harness",
   "version": "10.0.0",
+  "license": "MIT",
+  "author": "Shivansh Sahni",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shivansh189/aegis-harness.git"
+  },
+  "homepage": "https://github.com/shivansh189/aegis-harness#readme",
   "type": "module",
-  "description": "AegisHarness v5: Zero-Dependency Enterprise AI Agent Platform with Cross-Provider Failover HA, AES-256-GCM Write-Only Secret Vault, Admin RBAC, Ed25519 Offline CI Attestation Gate, Live Judge Attack Sandbox, Python+TypeScript SDKs, UCB1 Bandit Optimizer, Parallel Swarm, Blind-Credential Proxy, MCP RBAC Gateway, and Time-Travel Forking.",
+  "description": "AegisHarness v10: Zero-Dependency Zero-Trust AI Agent OS featuring Tarjan SCC + Ochiai SBFL, DeMillo Mutation Testing Gate, RFC-6962 Binary Merkle Audit Trees, Lamport Vector-Clock Causal DAGs, Zeller ddmin Patch Minimization, AES-256-GCM Blind-Credential Proxy, CaMeL Taint Guard, Ed25519 Offline CI Attestations, 11 Resilient Tools, and Local Sovereign 3B Streaming.",
+  "keywords": [
+    "ai-agent",
+    "agent-harness",
+    "zero-trust",
+    "mutation-testing",
+    "fault-localization",
+    "merkle-tree",
+    "vector-clocks",
+    "delta-debugging",
+    "ed25519",
+    "mcp",
+    "owasp"
+  ],
   "scripts": {
     "run-agent": "node src/cli.ts run",
     "init-repo": "node src/cli.ts init",
