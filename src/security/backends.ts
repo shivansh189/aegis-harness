@@ -97,7 +97,16 @@ export class DockerContainerBackend implements SandboxExecutionBackend {
       encoding: "utf8",
       timeout: 3000,
     });
-    this.cachedAvailability = probe.status === 0 && Boolean(probe.stdout.trim());
+    if (probe.status !== 0 || !probe.stdout.trim()) {
+      this.cachedAvailability = false;
+      return false;
+    }
+    // Verify the sandbox image is already cached locally so auto-detection never stalls pulling over the network
+    const imgProbe = spawnSync("docker", ["image", "inspect", this.options.image], {
+      encoding: "utf8",
+      timeout: 3000,
+    });
+    this.cachedAvailability = imgProbe.status === 0;
     return this.cachedAvailability;
   }
 
@@ -157,27 +166,37 @@ export function selectSandboxBackend(
   requested: SandboxBackendKind = "auto",
   dockerImage?: string,
 ): { backend: SandboxExecutionBackend; fallbackReason?: string } {
+  const envOverride = (process.env.AEGIS_SANDBOX_BACKEND ?? "").trim().toLowerCase();
+  const effectiveRequested: SandboxBackendKind =
+    requested === "auto" && (envOverride === "worktree" || envOverride === "docker")
+      ? (envOverride as SandboxBackendKind)
+      : requested;
+
+  if (effectiveRequested === "worktree") {
+    return { backend: new WorktreeProcessBackend() };
+  }
+
   const docker = new DockerContainerBackend({ image: dockerImage });
 
-  if (requested === "docker") {
+  if (effectiveRequested === "docker") {
     if (docker.isAvailable()) {
       return { backend: docker };
     }
     return {
       backend: new WorktreeProcessBackend(),
-      fallbackReason: "Docker daemon unavailable on host; safely fell back to isolated Git worktree backend.",
+      fallbackReason: `Docker daemon or cached image "${docker.options.image}" unavailable on host; safely fell back to isolated Git worktree backend.`,
     };
   }
 
-  if (requested === "auto" && docker.isAvailable()) {
+  if (effectiveRequested === "auto" && docker.isAvailable()) {
     return { backend: docker };
   }
 
   return {
     backend: new WorktreeProcessBackend(),
     fallbackReason:
-      requested === "auto"
-        ? "Docker daemon not detected; using isolated Git worktree backend."
+      effectiveRequested === "auto"
+        ? "Docker daemon or cached sandbox image not detected; using isolated Git worktree backend."
         : undefined,
   };
 }

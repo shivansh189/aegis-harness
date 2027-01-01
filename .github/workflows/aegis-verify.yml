@@ -9,6 +9,9 @@ on:
 jobs:
   test-suite-v1-to-v10:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AEGIS_SANDBOX_BACKEND: worktree
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
